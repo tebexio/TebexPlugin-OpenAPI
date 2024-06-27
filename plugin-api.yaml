@@ -1,0 +1,415 @@
+openapi: 3.0.3
+info:
+  title: Tebex Plugin API
+  description: |-
+    The Plugin API is for implementing command execution on game servers.
+
+    In general, at minimum a plugin implementing this API should do the following:
+    1. Use the `/queue` endpoints to query Tebex for the commands that need to be run.
+
+    2. Run the associated commands.
+    
+    3. Use `DELETE /queue` to report a successfully executed command.
+  termsOfService: https://tebex.io/terms-creator-agreement
+  contact:
+    email: tebex-integrations@overwolf.com
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+  version: 1.0.0
+servers:
+  - url: https://plugin.tebex.io/api
+tags:
+  - name: Plugin
+paths:
+  /information:
+    get:
+      tags:
+      - Plugin
+      operationId: getWebstoreInfo
+      summary: Gets the information associated with a given webstore.
+      description: |-
+        Returns information about the Tebex store and the Game Server.
+        -|
+      responses:
+        '200':
+          description: |-
+            Successful response returns the webstore and game server information.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebstoreInformation"
+  /queue:
+    get:
+      tags:
+      - Plugin
+      operationId: getDuePlayers
+      summary: Gets the players who have commands due to run.
+      description: TODO
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DuePlayersResponse"
+    delete:
+      tags:
+      - Plugin
+      requestBody:
+        description: Provide an array of command IDs which were executed successfully.
+        content:
+          application/json:
+            schema:
+              properties:
+                ids:
+                  type: array
+                  format: int32
+                  items:
+                    example: 1
+      operationId: deleteCommand
+      summary: Clears one or more commands after they have been successfully executed.
+      description: TODO
+      responses:
+        '204':
+          description: No Content
+  /queue/offline-commands:
+    get:
+      tags:
+      - Plugin
+      operationId: getOfflineCommands
+      summary: Gets offline commands which are to be executed.
+      description: |-
+        An offline command is expected to be run immediately, without any checks against the player. This might include utility functions such as removing groups, general cleanup, etc.
+
+        **NOTE:** The `player.id` field is an internal ID, sometimes referred to as the 'plugin username ID', and isn't needed for offline commands. The `player.uuid` field is the actual username ID value, depending on the username type (a Steam64ID for steam games, an XUID for Xbox Live etc), and is the value that should be used to replace the `{id}` placeholder in commands. FIXME
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfflineCommands"
+  /queue/online-commands/{playerId}:
+    get:
+      parameters:
+      - in: path
+        name: playerId
+        schema:
+          type: string
+          example: 1
+        required: true
+        description: This should be the `player.id` returned from GET `/queue`
+      tags:
+      - Plugin
+      operationId: getOnlineCommands
+      summary: Gets online commands which are due to be executed.
+      description: |-
+        An online command should be executed against a player that is logged in on the server. 
+        
+        It may also include `conditions` which are set by the seller per-package, and can include the number of inventory slots required or an execution delay (in seconds).
+
+        Once the command is successfully executed, it should be deleted from the queue, otherwise the command will still be included with subsequent requests.
+      responses:
+        200:
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                properties:
+                  commands:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/OnlineCommand"
+  /events:
+    post:
+      operationId: sendEvent
+      summary: Send event information, such as player joins.
+      description: This endpoint should be used to report when a specific player successfully logs in to the server.
+      responses:
+        200:
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+  
+components:
+  schemas:
+    Sale:
+      type: object
+      properties:
+
+    Package:
+      type: object
+      properties:
+        id:
+          type: number
+          format: int32
+        name:
+          type: string
+        order:
+          type: string #FIXME int?
+        image:
+          type: string
+        price:
+          type: number
+          format: float
+        sale:
+          $ref: '#/components/schemas/Sale'
+        expiry_length:
+          type: number
+          format: int32
+        expiry_period:
+          type: string
+        type:
+          type: string
+        Category:
+          type: string
+        global_limit:
+          type: number
+          format: int32
+        global_limit_period:
+          type: string
+          #TODO enum
+        user_limit:
+          type: number
+          format: int32
+        user_limit_period:
+          type: string
+          #TODO enum
+        servers:
+          type: array
+          items:
+            $ref: '#/components/schemas/GameServerInfo'
+        required_packages:
+          type: array
+          items:
+            type: number
+            format: int32 #OTOD verify
+        require_any:
+          type: boolean
+        create_giftcard:
+          type: boolean
+        show_until:
+          type: string
+          # TODO format date
+        gui_item:
+          type: string
+        disabled:
+          type: boolean
+        disable_quantity:
+          type: boolean
+        custom_price:
+          type: boolean
+        choose_server:
+          type: boolean
+        limit_expires:
+          type: boolean
+        inherit_commands:
+          type: boolean
+        variable_giftcard:
+          type: boolean
+        description:
+          type: string
+          description: Description is not provided unless verbose=true is passed to the Packages endpoint
+    Category:
+      type: object
+      properties:
+        id:
+          type: number
+          format: int32
+        order:
+          type: number
+          format: int32
+        name:
+          type: string
+        only_subcategories:
+          type: boolean
+        subcategories:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+        packages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Package'
+        gui_item:
+          type: object #TODO
+
+    Listings:
+      type: array
+      items:
+        $ref: '#/components/schemas/Category'
+
+    Event:
+      type: object
+      properties:
+        username_id:
+          type: string
+          example: "STEAM64ID" #TODO
+        event_type:
+          type: string
+          example: "server.join"
+        event_date:
+          type: string
+          format: datetime
+          example: 2024-27-01 12:70:00
+        ip:
+          type: string
+          example: 127.0.0.1
+    WebstoreInformation:
+      type: object
+      properties:
+        account:
+          $ref: "#/components/schemas/AccountInfo"
+        server:
+          $ref: "#/components/schemas/GameServerInfo"
+    AccountInfo:
+      type: object
+      properties:
+        id:
+          type: number
+          format: int32
+          example: 123
+        domain:
+          type: string
+          example:  https://example.tebex.io
+          description: The webstore's URL.
+        name:
+          type: string
+          example: "Tebex Store Example"
+        currency:
+          type: object
+          $ref: '#/components/schemas/Currency'
+        online_mode:
+          type: boolean
+          example: true
+        game_type:
+          type: string
+          example: "Minecraft: Java Edition"
+        log_events:
+          type: boolean
+          example: true
+    Currency:
+      type: object
+      properties:
+        iso_4217:
+          type: string
+          example:  "GBP"
+        symbol:
+          type: string
+          example: "£"
+    GameServerInfo:
+      type: object
+      properties:
+        id:
+          type: number
+          format: int32
+          example: 123
+        name:
+          type: string
+          example: "Minecraft Server"
+    DuePlayersResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            execute_offline:
+              type: boolean
+            next_check:
+              type: number
+              format: int32
+            more:
+              type: boolean
+        players:
+          type: array
+          items:
+            $ref: "#/components/schemas/DuePlayer"
+    DuePlayer:
+      type: object
+      properties:
+        id:
+          type: number
+          format: int32
+          example: 1
+        name:
+          type: string
+          example: TebexDev
+        uuid:
+          type: string
+          example: 365bfa21803249ee9b634fe890c9d127
+    OfflineCommands:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            limited:
+              type: boolean
+              example: false
+        commands:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: number
+                format: int32
+                example: 1
+              command:
+                type: string
+                example: "/say Thank you for purchasing, {name}"
+              payment:
+                type: number
+                format: int32
+                example: 123
+              package:
+                type: number
+                format: int32
+                example: 123
+              conditions:
+                type: object
+                properties:
+                  delay:
+                    type: number
+                    format: int32
+                    example: 60
+              player:
+                $ref: '#/components/schemas/DuePlayer'
+    OnlineCommand:
+      type: object
+      properties:
+        id:
+          type: number
+          format: int32
+        command:
+          type: string
+          format: int32
+          example: 123
+        payment:
+          type: number
+          format: int32
+          example: 123
+        package:
+          type: number
+          format: int32
+          example: 123
+        conditions:
+          type: object
+          properties:
+            delay:
+              type: number
+              format: int32
+              example: 0
+            slots:
+              type: number
+              format: int32
+              example: 0
+    OnlineCommands:
+      properties:
+        commands:
+          type: array
+          items:
+            $ref: '#/components/schemas/OnlineCommand'
