@@ -138,8 +138,6 @@ components:
   schemas:
     Sale:
       type: object
-      properties:
-
     Package:
       type: object
       properties:
