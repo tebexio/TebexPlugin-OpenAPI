@@ -2,14 +2,30 @@ openapi: 3.0.3
 info:
   title: Tebex Plugin API
   description: |-
-    The Plugin API is for implementing command execution on game servers.
+    The Plugin API is used by game server plugins to deliver purchases (by running commands on the game server)
+    and to manage a webstore from the game server.
 
-    In general, at minimum a plugin implementing this API should do the following:
-    1. Use the `/queue` endpoints to query Tebex for the commands that need to be run.
+    A plugin implementing this API should, at minimum:
+    1. Call `GET /information` on startup to check the secret key and read the store and server details.
+    2. Poll `GET /queue` every `meta.next_check` seconds.
+    3. When `meta.execute_offline` is true, fetch `GET /queue/offline-commands` and run those commands.
+    4. For each player in `players` who is online, fetch `GET /queue/online-commands/{playerId}` and run those
+       commands (respecting `conditions.delay` and `conditions.slots`).
+    5. Report each command that ran with `DELETE /queue`. Commands that are not deleted are returned again.
 
-    2. Run the associated commands.
-    
-    3. Use `DELETE /queue` to report a successfully executed command.
+    ## Authentication
+    Every endpoint except `/ping` and `/versions/{platform}` needs the game server's secret key in the
+    `X-Tebex-Secret` header. The key is in the webstore's control panel under Game Servers. The legacy
+    `X-Buycraft-Secret` header is also accepted. A missing, unknown or deleted-store key returns `403`.
+
+    ## Transport
+    Requests must use HTTPS. A plain HTTP request is rejected with `400` ("All requests to this API must be
+    sent over HTTPS.").
+
+    ## Errors
+    Errors raised by the endpoints return `{"error_code": <status>, "error_message": "<message>"}`. Not-found
+    errors raised by the framework use the same shape with a generic message ("An error occurred while
+    processing this request. Please try again.").
   termsOfService: https://tebex.io/terms-creator-agreement
   contact:
     email: tebex-integrations@overwolf.com
@@ -18,182 +34,1618 @@ info:
     url: https://opensource.org/license/mit
   version: 1.0.0
 servers:
-  - url: https://plugin.tebex.io/api
+  - url: https://plugin.tebex.io
+security:
+  - TebexSecret: []
 tags:
-  - name: Plugin
+  - name: Platform
+    description: Unauthenticated endpoints for checking the API and the latest plugin release.
+  - name: Information
+    description: The webstore and game server that the secret key belongs to.
+  - name: Queue
+    description: Commands waiting to be run on the game server.
+  - name: Listing
+    description: The categories and packages shown in the in-game store.
+  - name: Packages
+    description: Read and update the webstore's packages.
+  - name: Checkout
+    description: Create checkout links for players.
+  - name: Payments
+    description: Read, create and update payments.
+  - name: Players
+    description: Look up players and what they have bought.
+  - name: Events
+    description: Report player events such as joins.
+  - name: Coupons
+    description: Manage coupons.
+  - name: GiftCards
+    description: Manage gift cards.
+  - name: Bans
+    description: Manage webstore bans.
+  - name: Sales
+    description: Read active sales.
+  - name: CommunityGoals
+    description: Read community goals.
+  - name: Analytics
+    description: Plugin analytics.
 paths:
+  /ping:
+    get:
+      tags:
+        - Platform
+      operationId: ping
+      summary: Checks that the API is reachable.
+      description: Returns the text `OK`. Does not need a secret key.
+      security: []
+      responses:
+        '200':
+          description: The API is reachable.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: OK
+  /versions/{platform}:
+    get:
+      tags:
+        - Platform
+      operationId: getLatestPluginVersion
+      summary: Gets the latest released plugin version for a platform.
+      description: Does not need a secret key. Returns `404` when the platform is unknown.
+      security: []
+      parameters:
+        - in: path
+          name: platform
+          required: true
+          schema:
+            type: string
+            example: bukkit
+          description: The plugin platform, for example `bukkit`.
+      responses:
+        '200':
+          description: The latest version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PluginVersion'
+        '404':
+          description: No version is published for this platform.
   /information:
     get:
       tags:
-      - Plugin
+        - Information
       operationId: getWebstoreInfo
-      summary: Gets the information associated with a given webstore.
+      summary: Gets the webstore and game server that the secret key belongs to.
       description: |-
-        Returns information about the Tebex store and the Game Server.
-        -|
+        Plugins should call this on startup to check the secret key. The first call also marks the
+        game server as set up in the control panel.
       responses:
         '200':
-          description: |-
-            Successful response returns the webstore and game server information.
+          description: The webstore and game server.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WebstoreInformation"
-  /queue:
-    get:
+                $ref: '#/components/schemas/WebstoreInformation'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
       tags:
-      - Plugin
-      operationId: getDuePlayers
-      summary: Gets the players who have commands due to run.
-      description: TODO
-      responses:
-        '200':
-          description: Successful response.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DuePlayersResponse"
-    delete:
-      tags:
-      - Plugin
+        - Information
+      operationId: setServerInformation
+      summary: Sends information about the game server.
+      description: |-
+        Stores information about the game server, for server types that use it (such as Discord). The
+        body is passed to the server type's handler; for other server types it is ignored.
       requestBody:
-        description: Provide an array of command IDs which were executed successfully.
+        required: false
         content:
           application/json:
             schema:
-              properties:
-                ids:
-                  type: array
-                  format: int32
-                  items:
-                    example: 1
-      operationId: deleteCommand
-      summary: Clears one or more commands after they have been successfully executed.
-      description: TODO
+              type: object
+              additionalProperties: true
       responses:
         '204':
-          description: No Content
+          description: Saved.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /queue:
+    get:
+      tags:
+        - Queue
+      operationId: getDuePlayers
+      summary: Gets the players who have commands waiting to run.
+      description: |-
+        Returns each player that has at least one command that needs them to be online, and whether
+        there are offline commands to run. Call it again after `meta.next_check` seconds.
+
+        Only commands queued in the last 9 months are included, unless `from` is given.
+      parameters:
+        - in: query
+          name: from
+          required: false
+          schema:
+            type: string
+            example: '2025-01-01'
+          description: Only include commands queued on or after this date. Any date PHP can parse.
+      responses:
+        '200':
+          description: The players with commands waiting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuePlayersResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          description: '`from` is not a valid date.'
+    delete:
+      tags:
+        - Queue
+      operationId: deleteCommands
+      summary: Removes commands from the queue after they have run.
+      description: Removes the given commands so they are not returned again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteCommandsRequest'
+      responses:
+        '204':
+          description: The commands were removed.
+        '400':
+          description: '`ids` is missing, is not an array, or contains a value that is not a whole number.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /queue/offline-commands:
     get:
       tags:
-      - Plugin
+        - Queue
       operationId: getOfflineCommands
-      summary: Gets offline commands which are to be executed.
+      summary: Gets commands that can run without the player being online.
       description: |-
-        An offline command is expected to be run immediately, without any checks against the player. This might include utility functions such as removing groups, general cleanup, etc.
+        Returns up to 500 commands. `meta.limited` is true when more are waiting; delete the ones that
+        ran and call this again.
 
-        **NOTE:** The `player.id` field is an internal ID, sometimes referred to as the 'plugin username ID', and isn't needed for offline commands. The `player.uuid` field is the actual username ID value, depending on the username type (a Steam64ID for steam games, an XUID for Xbox Live etc), and is the value that should be used to replace the `{id}` placeholder in commands. FIXME
+        `player.id` is Tebex's internal player ID (a string here). `player.uuid` is the player's platform
+        ID (a Steam64 ID, an XUID, a Minecraft UUID without dashes, ...) and is what replaces `{id}` in a
+        command. It is null for offline-mode Minecraft stores.
       responses:
         '200':
-          description: Successful response.
+          description: The offline commands.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OfflineCommands"
+                $ref: '#/components/schemas/OfflineCommandsResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /queue/online-commands/{playerId}:
     get:
-      parameters:
-      - in: path
-        name: playerId
-        schema:
-          type: string
-          example: 1
-        required: true
-        description: This should be the `player.id` returned from GET `/queue`
       tags:
-      - Plugin
+        - Queue
       operationId: getOnlineCommands
-      summary: Gets online commands which are due to be executed.
+      summary: Gets the commands waiting for an online player.
       description: |-
-        An online command should be executed against a player that is logged in on the server. 
-        
-        It may also include `conditions` which are set by the seller per-package, and can include the number of inventory slots required or an execution delay (in seconds).
-
-        Once the command is successfully executed, it should be deleted from the queue, otherwise the command will still be included with subsequent requests.
+        Run these commands only while the player is on the server. Commands that are not deleted with
+        `DELETE /queue` are returned again.
+      parameters:
+        - in: path
+          name: playerId
+          required: true
+          schema:
+            type: integer
+            format: int64
+            example: 1
+          description: The player's `id` from `GET /queue`.
       responses:
-        200:
-          description: Successful response.
+        '200':
+          description: The player's commands.
           content:
             application/json:
               schema:
-                properties:
-                  commands:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/OnlineCommand"
+                $ref: '#/components/schemas/OnlineCommandsResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /listing:
+    get:
+      tags:
+        - Listing
+      operationId: getListing
+      summary: Gets the categories and packages for the in-game store.
+      description: |-
+        Returns the store's top-level categories with their subcategories and packages, with any active
+        sale discounts applied. Restricted categories, disabled packages, unpublished packages and
+        categories with no packages are left out. When the store filters packages by server, only this
+        server's packages are included.
+      responses:
+        '200':
+          description: The listing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /packages:
+    get:
+      tags:
+        - Packages
+      operationId: getPackages
+      summary: Gets all of the webstore's packages.
+      parameters:
+        - in: query
+          name: verbose
+          required: false
+          schema:
+            type: boolean
+          description: When present (with any value), each package includes its `description`.
+      responses:
+        '200':
+          description: The packages.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Package'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /package/{packageId}:
+    parameters:
+      - $ref: '#/components/parameters/packageId'
+    get:
+      tags:
+        - Packages
+      operationId: getPackage
+      summary: Gets a package.
+      description: An unknown package returns `400` ("Unable to find a package with that ID"), not `404`.
+      responses:
+        '200':
+          description: The package.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Package'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags:
+        - Packages
+      operationId: updatePackage
+      summary: Updates a package's name, price or disabled state.
+      description: |-
+        Only the fields that are sent are changed. A package locked by Tebex compliance cannot be
+        enabled. The change is recorded in the store's security log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePackageRequest'
+      responses:
+        '200':
+          description: The package was updated. The response body is empty.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /checkout:
+    post:
+      tags:
+        - Checkout
+      operationId: createCheckoutUrl
+      summary: Creates a checkout link for a player.
+      description: |-
+        Creates a basket for the player with the package (or opens the category) and returns a link to
+        it. Give `package_id` or `category_id`, and `username` or `username_id`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutRequest'
+      responses:
+        '201':
+          description: The checkout link.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutUrl'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /payments:
+    get:
+      tags:
+        - Payments
+      operationId: getPayments
+      summary: Gets the latest completed payments.
+      description: Returns the most recent completed payments, newest first.
+      parameters:
+        - in: query
+          name: limit
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 90
+          description: How many payments to return, from 1 to 100.
+      responses:
+        '200':
+          description: The payments.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Payments
+      operationId: createPayment
+      summary: Creates a manual payment.
+      description: |-
+        Creates a payment for a player, as if they had bought the packages. Identify the player with
+        `username_id` or `ign`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaymentRequest'
+      responses:
+        '204':
+          description: The payment was created.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /payments?paged=1:
+    get:
+      tags:
+        - Payments
+      operationId: getPaymentsPaged
+      summary: Gets all payments, 25 per page.
+      description: |-
+        Returns payments of any status, newest first, as a page. With `simple=true` the page leaves out
+        the totals (`total`, `last_page`, `last_page_url`), which is faster on large stores.
+      parameters:
+        - in: query
+          name: page
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: The page to return.
+        - in: query
+          name: simple
+          required: false
+          schema:
+            type: string
+            enum:
+              - 'true'
+              - 'false'
+          description: '`true` to leave the totals out of the page.'
+      responses:
+        '200':
+          description: A page of payments.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentsPage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /payments/fields/{packageId}:
+    parameters:
+      - $ref: '#/components/parameters/packageId'
+    get:
+      tags:
+        - Payments
+      operationId: getPaymentFields
+      summary: Gets the fields a player fills in when buying a package.
+      description: |-
+        Returns the options a package asks for (custom price, server choice, Discord login, Epic ID and
+        the package's variables). Returns an empty array when the package has none.
+      responses:
+        '200':
+          description: The fields.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PaymentField'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /payments/{transactionId}:
+    parameters:
+      - $ref: '#/components/parameters/transactionId'
+    get:
+      tags:
+        - Payments
+      operationId: getPayment
+      summary: Gets a payment by its transaction ID.
+      responses:
+        '200':
+          description: The payment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The payment does not exist or belongs to another webstore. The body is `[]`.
+    put:
+      tags:
+        - Payments
+      operationId: updatePayment
+      summary: Updates a payment's username or status.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePaymentRequest'
+      responses:
+        '204':
+          description: The payment was updated.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /payments/{transactionId}/note:
+    parameters:
+      - $ref: '#/components/parameters/transactionId'
+    post:
+      tags:
+        - Payments
+      operationId: addPaymentNote
+      summary: Adds a note to a payment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentNoteRequest'
+      responses:
+        '201':
+          description: The note was added. The body is `[]`.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /user/{player}:
+    get:
+      tags:
+        - Players
+      operationId: getPlayerLookup
+      summary: Looks up a player's purchase history and bans.
+      description: |-
+        Accepts a platform ID or a username. Needs the webstore to be on the Plus plan; otherwise
+        returns `400`.
+      parameters:
+        - in: path
+          name: player
+          required: true
+          schema:
+            type: string
+            example: '76561198000000000'
+          description: The player's platform ID or username.
+      responses:
+        '200':
+          description: The player's history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerLookup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /player/{playerId}/packages:
+    get:
+      tags:
+        - Players
+      operationId: getPlayerPackages
+      summary: Gets the packages a player owns.
+      description: |-
+        Returns the packages from the player's completed payments, including packages gifted to them,
+        that have not expired.
+      parameters:
+        - in: path
+          name: playerId
+          required: true
+          schema:
+            type: string
+            example: '76561198000000000'
+          description: The player's platform ID.
+        - in: query
+          name: package
+          required: false
+          schema:
+            type: string
+            example: '6276316,6276317'
+          description: Comma-separated package IDs. Only these packages are returned.
+      responses:
+        '200':
+          description: The packages.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlayerPackage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /events:
     post:
-      operationId: sendEvent
-      summary: Send event information, such as player joins.
-      description: This endpoint should be used to report when a specific player successfully logs in to the server.
+      tags:
+        - Events
+      operationId: sendEvents
+      summary: Reports player events, such as joins.
+      description: |-
+        Send up to 1000 events at once. Only `server.join` events are stored; other event types are
+        accepted and dropped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              maxItems: 1000
+              items:
+                $ref: '#/components/schemas/Event'
       responses:
-        200:
-          description: Successful response.
+        '204':
+          description: The events were accepted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /coupons:
+    get:
+      tags:
+        - Coupons
+      operationId: getCoupons
+      summary: Gets the webstore's coupons, 25 per page.
+      description: Active coupons come first.
+      parameters:
+        - in: query
+          name: page
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: The page to return.
+      responses:
+        '200':
+          description: A page of coupons.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Event"
-  
+                $ref: '#/components/schemas/CouponsPage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Coupons
+      operationId: createCoupon
+      summary: Creates a coupon.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCouponRequest'
+      responses:
+        '200':
+          description: The coupon that was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /coupons/{couponId}:
+    parameters:
+      - in: path
+        name: couponId
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 123
+        description: The coupon ID.
+    get:
+      tags:
+        - Coupons
+      operationId: getCoupon
+      summary: Gets a coupon.
+      responses:
+        '200':
+          description: The coupon.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+        - Coupons
+      operationId: deleteCoupon
+      summary: Deletes a coupon.
+      responses:
+        '204':
+          description: The coupon was deleted.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /coupons/{code}/code:
+    delete:
+      tags:
+        - Coupons
+      operationId: deleteCouponByCode
+      summary: Deletes a coupon by its code.
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema:
+            type: string
+            example: SUMMER10
+          description: The coupon code.
+      responses:
+        '204':
+          description: The coupon was deleted.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /gift-cards:
+    get:
+      tags:
+        - GiftCards
+      operationId: getGiftCards
+      summary: Gets the webstore's gift cards.
+      description: |-
+        Returns every gift card, newest first. With `paginated=true` it returns 25 per page and adds
+        `meta.pagination`.
+      parameters:
+        - in: query
+          name: paginated
+          required: false
+          schema:
+            type: string
+            enum:
+              - 'true'
+              - 'false'
+          description: '`true` to return 25 gift cards per page.'
+        - in: query
+          name: page
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: The page to return when `paginated=true`.
+      responses:
+        '200':
+          description: The gift cards.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardsResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - GiftCards
+      operationId: createGiftCard
+      summary: Creates a gift card.
+      description: The amount cannot be more than the store's maximum basket value.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGiftCardRequest'
+      responses:
+        '200':
+          description: The gift card that was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /gift-cards/{giftCardId}:
+    parameters:
+      - in: path
+        name: giftCardId
+        required: true
+        schema:
+          type: integer
+          format: int64
+          example: 123
+        description: The gift card ID.
+    get:
+      tags:
+        - GiftCards
+      operationId: getGiftCard
+      summary: Gets a gift card.
+      responses:
+        '200':
+          description: The gift card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+        - GiftCards
+      operationId: topUpGiftCard
+      summary: Adds balance to a gift card.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopUpGiftCardRequest'
+      responses:
+        '200':
+          description: The gift card after the top-up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      tags:
+        - GiftCards
+      operationId: voidGiftCard
+      summary: Voids a gift card.
+      description: The gift card is kept, with `void` set to true. Returns the gift card.
+      responses:
+        '200':
+          description: The voided gift card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /gift-cards/lookup/{code}:
+    get:
+      tags:
+        - GiftCards
+      operationId: lookupGiftCard
+      summary: Gets a gift card by its code.
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema:
+            type: string
+            example: '0000123456789012'
+          description: The gift card code.
+      responses:
+        '200':
+          description: The gift card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /bans:
+    get:
+      tags:
+        - Bans
+      operationId: getBans
+      summary: Gets the webstore's bans.
+      description: Returns the first 25 bans only; there is no way to request later pages.
+      responses:
+        '200':
+          description: The bans.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BansResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Bans
+      operationId: createBan
+      summary: Bans a player or IP address from the webstore.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBanRequest'
+      responses:
+        '200':
+          description: The ban that was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BanResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /bans/{player}:
+    delete:
+      tags:
+        - Bans
+      operationId: deleteBan
+      summary: Removes a player's ban.
+      parameters:
+        - in: path
+          name: player
+          required: true
+          schema:
+            type: string
+            example: TebexDev
+          description: The banned player's platform ID or username.
+      responses:
+        '204':
+          description: The ban was removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /sales:
+    get:
+      tags:
+        - Sales
+      operationId: getSales
+      summary: Gets the webstore's active sales.
+      responses:
+        '200':
+          description: The active sales.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /community_goals:
+    get:
+      tags:
+        - CommunityGoals
+      operationId: getCommunityGoals
+      summary: Gets the webstore's community goals.
+      responses:
+        '200':
+          description: The community goals.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommunityGoal'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /community_goals/{communityGoalId}:
+    get:
+      tags:
+        - CommunityGoals
+      operationId: getCommunityGoal
+      summary: Gets a community goal.
+      parameters:
+        - in: path
+          name: communityGoalId
+          required: true
+          schema:
+            type: integer
+            format: int64
+            example: 123
+          description: The community goal ID.
+      responses:
+        '200':
+          description: The community goal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityGoal'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /analytics/startup:
+    post:
+      tags:
+        - Analytics
+      operationId: sendStartupAnalytics
+      summary: Reports that the plugin started.
+      description: Accepts any body and stores nothing.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '201':
+          description: Accepted. The body is empty.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
 components:
+  securitySchemes:
+    TebexSecret:
+      type: apiKey
+      in: header
+      name: X-Tebex-Secret
+      description: The game server's secret key.
+  parameters:
+    packageId:
+      in: path
+      name: packageId
+      required: true
+      schema:
+        type: integer
+        format: int64
+        example: 6276316
+      description: The package ID.
+    transactionId:
+      in: path
+      name: transactionId
+      required: true
+      schema:
+        type: string
+        example: tbx-26929122a56954-ab1d16
+      description: The payment's transaction ID.
+  responses:
+    BadRequest:
+      description: The request was not valid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: The secret key is missing or unknown, or the webstore has been deleted.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error_code: 403
+            error_message: No server could be found with the specified secret key.
+    NotFound:
+      description: The resource does not exist or belongs to another webstore.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unprocessable:
+      description: The change could not be made.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
   schemas:
-    Sale:
+    Error:
       type: object
-    Package:
+      required:
+        - error_code
+        - error_message
+      properties:
+        error_code:
+          type: integer
+          description: The HTTP status code.
+          example: 400
+        error_message:
+          type: string
+          example: Unable to find a package with that ID
+    PluginVersion:
       type: object
+      required:
+        - version
+        - released
+      properties:
+        version:
+          type: string
+          example: 13.0.0
+        released:
+          type: string
+          description: When the version was released, as `Y-m-d\TH:i:sO` (for example `2024-01-27T12:00:00+0000`).
+          example: '2024-01-27T12:00:00+0000'
+    Currency:
+      type: object
+      required:
+        - iso_4217
+        - symbol
+      properties:
+        iso_4217:
+          type: string
+          example: GBP
+        symbol:
+          type: string
+          example: £
+    WebstoreInformation:
+      type: object
+      required:
+        - account
+        - server
+        - analytics
+      properties:
+        account:
+          $ref: '#/components/schemas/AccountInfo'
+        server:
+          $ref: '#/components/schemas/ServerInfo'
+        analytics:
+          type: object
+          description: Not used. Always contains empty strings.
+          required:
+            - internal
+          properties:
+            internal:
+              type: object
+              required:
+                - project
+                - key
+              properties:
+                project:
+                  type: string
+                  example: ''
+                key:
+                  type: string
+                  example: ''
+    AccountInfo:
+      type: object
+      required:
+        - id
+        - domain
+        - name
+        - currency
+        - online_mode
+        - game_type
+        - log_events
+        - public_token
       properties:
         id:
-          type: number
-          format: int32
+          type: integer
+          format: int64
+          example: 123
+        domain:
+          type: string
+          description: The webstore's URL.
+          example: https://example.tebex.io
         name:
           type: string
-        order:
-          type: string #FIXME int?
-        image:
+          example: Tebex Store Example
+        currency:
+          $ref: '#/components/schemas/Currency'
+        online_mode:
+          type: boolean
+          description: Whether the store checks usernames with the platform.
+          example: true
+        game_type:
           type: string
+          description: The store's game type. Offline and Geyser Minecraft stores return `Minecraft (Offline/Geyser)`.
+          example: 'Minecraft: Java Edition'
+        log_events:
+          type: boolean
+          description: Always true.
+          example: true
+        public_token:
+          type: string
+          description: The webstore's public token, as used by the Headless API.
+          example: t66x-7cd928b1e9399909e6810edac6dc1fd1eefc57cb
+    ServerInfo:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 123
+        name:
+          type: string
+          example: Minecraft Server
+    DuePlayersResponse:
+      type: object
+      required:
+        - meta
+        - players
+      properties:
+        meta:
+          type: object
+          required:
+            - execute_offline
+            - next_check
+            - more
+          properties:
+            execute_offline:
+              type: boolean
+              description: True when there are offline commands to fetch.
+            next_check:
+              type: integer
+              description: Seconds to wait before calling `GET /queue` again (120 on the free plan, otherwise 60).
+              example: 60
+            more:
+              type: boolean
+              description: Always false.
+        players:
+          type: array
+          items:
+            $ref: '#/components/schemas/DuePlayer'
+    DuePlayer:
+      type: object
+      required:
+        - id
+        - name
+        - uuid
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Tebex's internal player ID. Pass it to `GET /queue/online-commands/{playerId}`.
+          example: 1
+        name:
+          type: string
+          example: TebexDev
+        uuid:
+          type: string
+          nullable: true
+          description: The player's platform ID. Null for offline-mode Minecraft stores.
+          example: 365bfa21803249ee9b634fe890c9d127
+    DeleteCommandsRequest:
+      type: object
+      required:
+        - ids
+      properties:
+        ids:
+          type: array
+          description: The IDs of the commands that ran.
+          items:
+            type: integer
+            format: int64
+          example:
+            - 1
+            - 2
+    CommandPlayer:
+      type: object
+      required:
+        - id
+        - name
+        - uuid
+        - meta
+      properties:
+        id:
+          type: string
+          description: Tebex's internal player ID, as a string.
+          example: '1'
+        name:
+          type: string
+          example: TebexDev
+        uuid:
+          type: string
+          nullable: true
+          description: The player's platform ID; replaces `{id}` in commands. Null for offline-mode Minecraft stores.
+          example: 365bfa21803249ee9b634fe890c9d127
+        meta:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Platform data about the player. Its keys depend on the game type.
+    OfflineCommand:
+      type: object
+      required:
+        - id
+        - command
+        - payment
+        - package
+        - conditions
+        - player
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        command:
+          type: string
+          example: say Thank you for purchasing, {username}
+        payment:
+          type: integer
+          format: int64
+          nullable: true
+          description: The payment ID, or null when the command was not created by a payment.
+          example: 123
+        package:
+          type: integer
+          format: int64
+          nullable: true
+          description: The package ID, or null when the command was not created by a package.
+          example: 6276316
+        conditions:
+          type: object
+          required:
+            - delay
+          properties:
+            delay:
+              type: integer
+              description: Seconds to wait before running the command.
+              example: 0
+        player:
+          $ref: '#/components/schemas/CommandPlayer'
+    OfflineCommandsResponse:
+      type: object
+      required:
+        - meta
+        - commands
+      properties:
+        meta:
+          type: object
+          required:
+            - limited
+          properties:
+            limited:
+              type: boolean
+              description: True when more than 500 commands are waiting.
+              example: false
+        commands:
+          type: array
+          items:
+            $ref: '#/components/schemas/OfflineCommand'
+    OnlineCommand:
+      type: object
+      required:
+        - id
+        - command
+        - payment
+        - package
+        - conditions
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        command:
+          type: string
+          example: give {username} diamond 1
+        payment:
+          type: integer
+          format: int64
+          nullable: true
+          example: 123
+        package:
+          type: integer
+          format: int64
+          nullable: true
+          example: 6276316
+        conditions:
+          type: object
+          required:
+            - delay
+            - slots
+          properties:
+            delay:
+              type: integer
+              description: Seconds to wait before running the command.
+              example: 0
+            slots:
+              type: integer
+              description: Free inventory slots the player needs before the command runs.
+              example: 0
+    OnlineCommandsResponse:
+      type: object
+      required:
+        - player
+        - commands
+      properties:
+        player:
+          type: object
+          required:
+            - id
+            - username
+            - meta
+          properties:
+            id:
+              type: string
+              description: The player's platform ID (not the internal ID used in the path).
+              example: 365bfa21803249ee9b634fe890c9d127
+            username:
+              type: string
+              example: TebexDev
+            meta:
+              type: object
+              nullable: true
+              additionalProperties: true
+              description: Platform data about the player. Its keys depend on the game type.
+        commands:
+          type: array
+          items:
+            $ref: '#/components/schemas/OnlineCommand'
+    GuiItem:
+      description: |-
+        The item shown for this entry in an in-game GUI. A string set by the seller, or the integer
+        default (`54` for categories, `339` for packages) when none is set.
+      example: '54'
+    ListingResponse:
+      type: object
+      required:
+        - categories
+      properties:
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListingCategory'
+    ListingCategory:
+      type: object
+      required:
+        - id
+        - order
+        - name
+        - only_subcategories
+        - subcategories
+        - packages
+        - gui_item
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 2678688
+        order:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Ranks
+        only_subcategories:
+          type: boolean
+          description: True when the category only shows its subcategories.
+        subcategories:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListingSubcategory'
+        packages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListingPackage'
+        gui_item:
+          $ref: '#/components/schemas/GuiItem'
+    ListingSubcategory:
+      type: object
+      required:
+        - id
+        - order
+        - name
+        - packages
+        - gui_item
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 2678689
+        order:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: VIP Ranks
+        packages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListingPackage'
+        gui_item:
+          $ref: '#/components/schemas/GuiItem'
+    ListingPackage:
+      type: object
+      required:
+        - id
+        - order
+        - name
+        - price
+        - sale
+        - image
+        - gui_item
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 6276316
+        order:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: VIP
+        price:
+          type: string
+          description: The full price before any sale, with two decimal places.
+          example: '10.00'
+        sale:
+          type: object
+          required:
+            - active
+            - discount
+          properties:
+            active:
+              type: boolean
+            discount:
+              type: number
+              description: The total discount from active sales.
+              example: 2.5
+        image:
+          $ref: '#/components/schemas/ImageUrl'
+        gui_item:
+          $ref: '#/components/schemas/GuiItem'
+    ImageUrl:
+      description: The image URL (a string), or `false` when there is no image.
+      example: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+    Package:
+      type: object
+      required:
+        - id
+        - name
+        - image
+        - price
+        - expiry_length
+        - expiry_period
+        - type
+        - category
+        - global_limit
+        - global_limit_period
+        - user_limit
+        - user_limit_period
+        - servers
+        - required_packages
+        - require_any
+        - create_giftcard
+        - show_until
+        - gui_item
+        - disabled
+        - disable_quantity
+        - custom_price
+        - choose_server
+        - limit_expires
+        - inherit_commands
+        - variable_giftcard
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 6276316
+        name:
+          type: string
+          example: VIP
+        image:
+          $ref: '#/components/schemas/ImageUrl'
         price:
           type: number
-          format: float
-        sale:
-          $ref: '#/components/schemas/Sale'
+          example: 10
         expiry_length:
-          type: number
-          format: int32
+          type: integer
+          description: How long the package lasts, in `expiry_period` units. 0 when it does not expire.
+          example: 0
         expiry_period:
           type: string
+          enum:
+            - minute
+            - hour
+            - day
+            - week
+            - month
+            - year
+          example: day
         type:
           type: string
-        Category:
-          type: string
+          enum:
+            - single
+            - subscription
+            - both
+          example: single
+        category:
+          type: object
+          required:
+            - id
+            - name
+          properties:
+            id:
+              type: integer
+              format: int64
+              nullable: true
+              example: 2678688
+            name:
+              type: string
+              example: Ranks
         global_limit:
-          type: number
-          format: int32
+          type: integer
+          description: How many times the package can be bought by anyone per `global_limit_period`. 0 for no limit.
+          example: 0
         global_limit_period:
-          type: string
-          #TODO enum
+          $ref: '#/components/schemas/LimitPeriod'
         user_limit:
-          type: number
-          format: int32
+          type: integer
+          description: How many times one player can buy the package per `user_limit_period`. 0 for no limit.
+          example: 0
         user_limit_period:
-          type: string
-          #TODO enum
+          $ref: '#/components/schemas/LimitPeriod'
         servers:
           type: array
+          description: The game servers the package's commands run on.
           items:
-            $ref: '#/components/schemas/GameServerInfo'
+            $ref: '#/components/schemas/ServerInfo'
         required_packages:
           type: array
+          description: Packages the player must own before buying this one.
           items:
-            type: number
-            format: int32 #OTOD verify
+            type: integer
+            format: int64
         require_any:
           type: boolean
+          description: True when owning any one of `required_packages` is enough.
         create_giftcard:
-          type: boolean
+          description: The value of the gift card the package creates (a number), or `false` when it creates none.
+          example: false
         show_until:
           type: string
-          # TODO format date
+          nullable: true
+          description: When the package is removed from the store, or null.
+          example: null
         gui_item:
           type: string
+          example: '339'
         disabled:
           type: boolean
         disable_quantity:
@@ -210,204 +1662,1087 @@ components:
           type: boolean
         description:
           type: string
-          description: Description is not provided unless verbose=true is passed to the Packages endpoint
-    Category:
+          description: The package description. Only present when `verbose` is set on `GET /packages`.
+    LimitPeriod:
+      type: string
+      enum:
+        - none
+        - hourly
+        - daily
+        - weekly
+        - monthly
+        - yearly
+      example: none
+    UpdatePackageRequest:
       type: object
       properties:
-        id:
-          type: number
-          format: int32
-        order:
-          type: number
-          format: int32
         name:
           type: string
-        only_subcategories:
+          maxLength: 100
+          example: VIP
+        price:
+          type: number
+          example: 9.99
+        disabled:
           type: boolean
-        subcategories:
-          type: array
-          items:
-            $ref: '#/components/schemas/Category'
+          example: false
+    CheckoutRequest:
+      type: object
+      properties:
+        package_id:
+          type: integer
+          format: int64
+          description: The package to put in the basket. Used when `category_id` is not given.
+          example: 6276316
+        category_id:
+          type: integer
+          format: int64
+          description: The category to open instead of a package.
+        username:
+          type: string
+          description: The player's username.
+          example: TebexDev
+        username_id:
+          type: string
+          description: The player's platform ID. Used when `username` is not given.
+    CheckoutUrl:
+      type: object
+      required:
+        - url
+        - expires
+        - ident
+      properties:
+        url:
+          type: string
+          example: https://example.tebex.io/checkout/packages/add/6276316/single
+        expires:
+          type: string
+          description: When the link expires (ISO 8601).
+          example: '2025-01-27T12:00:00+00:00'
+        ident:
+          type: string
+          nullable: true
+          description: The basket identifier, when a basket was created.
+          example: c00sxt-d2ac2e77418a55b25292a6bc7a719ad9c529ba2c
+    PaymentStatus:
+      type: string
+      enum:
+        - Complete
+        - Refund
+        - Chargeback
+        - Pending eCheck
+        - Pending Accept
+        - Pending Verify
+        - Pending Upgrade
+        - Pending Receiver
+        - Pending Capture
+        - Pending Review
+        - Pending Other
+        - Error Incomplete
+        - Error Receiver
+        - Error Price
+        - Error Security
+        - Error Coupon
+        - Error Commands
+        - Declined
+        - Pending Checkout
+        - Payment Processing
+      example: Complete
+    Payment:
+      type: object
+      required:
+        - id
+        - amount
+        - date
+        - gateway
+        - status
+        - currency
+        - email
+        - player
+        - packages
+        - notes
+        - creator_code
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 12345
+        amount:
+          type: string
+          description: The amount paid, with two decimal places.
+          example: '10.00'
+        date:
+          type: string
+          description: When the payment was made (ISO 8601).
+          example: '2025-01-27T12:00:00+00:00'
+        gateway:
+          type: object
+          required:
+            - id
+            - name
+          properties:
+            id:
+              type: integer
+              format: int64
+              example: 1
+            name:
+              type: string
+              example: PayPal
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        email:
+          type: string
+          example: customer@example.com
+        player:
+          type: object
+          required:
+            - id
+            - name
+            - uuid
+          properties:
+            id:
+              type: integer
+              format: int64
+              description: Tebex's internal player ID, or 0 when the payment has no player.
+              example: 1
+            name:
+              type: string
+              example: TebexDev
+            uuid:
+              type: string
+              nullable: true
+              description: The player's platform ID.
+              example: 365bfa21803249ee9b634fe890c9d127
         packages:
           type: array
           items:
-            $ref: '#/components/schemas/Package'
-        gui_item:
-          type: object #TODO
-
-    Listings:
-      type: array
-      items:
-        $ref: '#/components/schemas/Category'
-
-    Event:
-      type: object
-      properties:
-        username_id:
-          type: string
-          example: "STEAM64ID" #TODO
-        event_type:
-          type: string
-          example: "server.join"
-        event_date:
-          type: string
-          format: datetime
-          example: 2024-27-01 12:70:00
-        ip:
-          type: string
-          example: 127.0.0.1
-    WebstoreInformation:
-      type: object
-      properties:
-        account:
-          $ref: "#/components/schemas/AccountInfo"
-        server:
-          $ref: "#/components/schemas/GameServerInfo"
-    AccountInfo:
-      type: object
-      properties:
-        id:
-          type: number
-          format: int32
-          example: 123
-        domain:
-          type: string
-          example:  https://example.tebex.io
-          description: The webstore's URL.
-        name:
-          type: string
-          example: "Tebex Store Example"
-        currency:
-          type: object
-          $ref: '#/components/schemas/Currency'
-        online_mode:
-          type: boolean
-          example: true
-        game_type:
-          type: string
-          example: "Minecraft: Java Edition"
-        log_events:
-          type: boolean
-          example: true
-    Currency:
-      type: object
-      properties:
-        iso_4217:
-          type: string
-          example:  "GBP"
-        symbol:
-          type: string
-          example: "£"
-    GameServerInfo:
-      type: object
-      properties:
-        id:
-          type: number
-          format: int32
-          example: 123
-        name:
-          type: string
-          example: "Minecraft Server"
-    DuePlayersResponse:
-      type: object
-      properties:
-        meta:
-          type: object
-          properties:
-            execute_offline:
-              type: boolean
-            next_check:
-              type: number
-              format: int32
-            more:
-              type: boolean
-        players:
-          type: array
-          items:
-            $ref: "#/components/schemas/DuePlayer"
-    DuePlayer:
-      type: object
-      properties:
-        id:
-          type: number
-          format: int32
-          example: 1
-        name:
-          type: string
-          example: TebexDev
-        uuid:
-          type: string
-          example: 365bfa21803249ee9b634fe890c9d127
-    OfflineCommands:
-      type: object
-      properties:
-        meta:
-          type: object
-          properties:
-            limited:
-              type: boolean
-              example: false
-        commands:
+            type: object
+            required:
+              - quantity
+              - id
+              - name
+            properties:
+              quantity:
+                type: integer
+                example: 1
+              id:
+                type: integer
+                format: int64
+                example: 6276316
+              name:
+                type: string
+                example: VIP
+        notes:
           type: array
           items:
             type: object
+            required:
+              - created_at
+              - note
             properties:
-              id:
-                type: number
-                format: int32
-                example: 1
-              command:
+              created_at:
                 type: string
-                example: "/say Thank you for purchasing, {name}"
-              payment:
-                type: number
-                format: int32
-                example: 123
-              package:
-                type: number
-                format: int32
-                example: 123
-              conditions:
-                type: object
-                properties:
-                  delay:
-                    type: number
-                    format: int32
-                    example: 60
-              player:
-                $ref: '#/components/schemas/DuePlayer'
-    OnlineCommand:
-      type: object
-      properties:
-        id:
-          type: number
-          format: int32
-        command:
+                description: '`Y-m-d H:i:s` in UTC.'
+                example: '2025-01-27 12:00:00'
+              note:
+                type: string
+                example: Refunded in-game items.
+        creator_code:
           type: string
-          format: int32
-          example: 123
-        payment:
-          type: number
-          format: int32
-          example: 123
-        package:
-          type: number
-          format: int32
-          example: 123
-        conditions:
-          type: object
-          properties:
-            delay:
-              type: number
-              format: int32
-              example: 0
-            slots:
-              type: number
-              format: int32
-              example: 0
-    OnlineCommands:
+          nullable: true
+          example: null
+    PaymentsPage:
+      type: object
+      description: A page of payments. `total`, `last_page` and `last_page_url` are left out when `simple=true`.
+      required:
+        - current_page
+        - data
+        - first_page_url
+        - from
+        - next_page_url
+        - path
+        - per_page
+        - prev_page_url
+        - to
       properties:
-        commands:
+        current_page:
+          type: integer
+          example: 1
+        data:
           type: array
           items:
-            $ref: '#/components/schemas/OnlineCommand'
+            $ref: '#/components/schemas/Payment'
+        first_page_url:
+          type: string
+          example: https://plugin.tebex.io/payments?paged=1&page=1
+        from:
+          type: integer
+          nullable: true
+          example: 1
+        last_page:
+          type: integer
+          example: 4
+        last_page_url:
+          type: string
+          example: https://plugin.tebex.io/payments?paged=1&page=4
+        next_page_url:
+          type: string
+          nullable: true
+          example: https://plugin.tebex.io/payments?paged=1&page=2
+        path:
+          type: string
+          example: https://plugin.tebex.io/payments
+        per_page:
+          type: integer
+          example: 25
+        prev_page_url:
+          type: string
+          nullable: true
+          example: null
+        to:
+          type: integer
+          nullable: true
+          example: 25
+        total:
+          type: integer
+          example: 100
+    PaymentField:
+      type: object
+      description: |-
+        A field the player fills in when buying a package. `id` and `name` are `price`, `server`,
+        `discord_id` or `epic_id` for the built-in fields; for package variables `id` is the variable's
+        numeric ID and `name` its identifier.
+      required:
+        - id
+        - name
+        - description
+        - type
+      properties:
+        id:
+          description: The field ID (a string for built-in fields, an integer for variables).
+          example: server
+        name:
+          type: string
+          example: server
+        value:
+          type: string
+          description: Only on the custom price field.
+          example: Custom Price
+        description:
+          type: string
+          example: Select a server to run commands on
+        type:
+          type: string
+          description: '`numeric`, `dropdown`, `discord_id`, `epic_id`, or a variable type such as `text`, `alpha`, `username`.'
+          example: dropdown
+        options:
+          description: The choices for a dropdown (an array), or `false` for other variable types.
+        textValidation:
+          description: The validation rules for a `text` variable (an object), or `false` for other types.
+        rules:
+          description: |-
+            Length rules for the field (an object such as `{"min_length": 1, "max_length": 100}`). An empty
+            array `[]` on the `discord_id` and `epic_id` fields. Not sent on the `server` field.
+        usernameValidation:
+          type: object
+          description: Only on `username` variables.
+          properties:
+            game_type_id:
+              type: integer
+    CreatePaymentRequest:
+      type: object
+      required:
+        - price
+        - packages
+      properties:
+        username_id:
+          type: string
+          description: The player's platform ID. Takes priority over `ign`.
+        ign:
+          type: string
+          description: The player's username.
+          example: TebexDev
+        price:
+          type: number
+          description: The amount the player paid.
+          example: 10
+        packages:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+            properties:
+              id:
+                type: integer
+                format: int64
+                example: 6276316
+              options:
+                type: object
+                description: |-
+                  The package's options: `server`, `price`, `discord_id`, `quantity`, and any package variable
+                  by its identifier. Unknown keys are ignored.
+                additionalProperties: true
+        note:
+          type: string
+          description: A note to add to the payment.
+    UpdatePaymentRequest:
+      type: object
+      properties:
+        username:
+          type: string
+          description: The new username for the payment.
+        status:
+          type: string
+          description: The new status.
+          example: complete
+    PaymentNoteRequest:
+      type: object
+      required:
+        - note
+      properties:
+        note:
+          type: string
+          minLength: 1
+          example: Refunded in-game items.
+    PlayerLookup:
+      type: object
+      required:
+        - player
+        - banCount
+        - chargebackRate
+        - payments
+        - purchaseTotals
+      properties:
+        player:
+          type: object
+          required:
+            - id
+            - username
+            - meta
+            - plugin_username_id
+          properties:
+            id:
+              type: string
+              description: The player's platform ID.
+              example: '76561198000000000'
+            username:
+              type: string
+              example: TebexDev
+            meta:
+              type: string
+              description: Platform data about the player, as a JSON-encoded string.
+              example: '{"avatar":"https://example.com/avatar.png"}'
+            plugin_username_id:
+              type: integer
+              format: int64
+              description: Tebex's internal player ID.
+              example: 1
+        banCount:
+          type: integer
+          example: 0
+        chargebackRate:
+          type: number
+          description: The percentage of the player's payments that were charged back.
+          example: 0
+        payments:
+          type: array
+          items:
+            type: object
+            required:
+              - txn_id
+              - time
+              - price
+              - currency
+              - status
+            properties:
+              txn_id:
+                type: string
+                example: tbx-26929122a56954-ab1d16
+              time:
+                type: integer
+                format: int64
+                description: Unix timestamp.
+                example: 1737979200
+              price:
+                type: number
+                example: 10
+              currency:
+                type: string
+                example: GBP
+              status:
+                type: integer
+                description: The payment status ID (1 is Complete).
+                example: 1
+        purchaseTotals:
+          description: |-
+            The total spent on completed payments, keyed by currency code (an object such as
+            `{"GBP": 10}`). An empty array `[]` when the player has no completed payments.
+          example:
+            GBP: 10
+    PlayerPackage:
+      type: object
+      required:
+        - txn_id
+        - date
+        - quantity
+        - package
+      properties:
+        txn_id:
+          type: string
+          example: tbx-26929122a56954-ab1d16
+        date:
+          type: string
+          description: When the payment was made (ISO 8601).
+          example: '2025-01-27T12:00:00+00:00'
+        quantity:
+          type: integer
+          example: 1
+        package:
+          type: object
+          required:
+            - id
+            - name
+          properties:
+            id:
+              type: integer
+              format: int64
+              example: 6276316
+            name:
+              type: string
+              example: VIP
+    Event:
+      type: object
+      required:
+        - username_id
+        - event_type
+        - event_date
+      properties:
+        username_id:
+          type: string
+          maxLength: 64
+          description: The player's platform ID.
+          example: '76561198000000000'
+        event_type:
+          type: string
+          description: The event type. Only `server.join` is stored.
+          example: server.join
+        event_date:
+          type: string
+          description: When the event happened. Any date PHP can parse.
+          example: '2025-01-27 12:00:00'
+        ip:
+          type: string
+          description: The player's IP address.
+          example: 127.0.0.1
+    Pagination:
+      type: object
+      required:
+        - totalResults
+        - currentPage
+        - lastPage
+        - previous
+        - next
+      properties:
+        totalResults:
+          type: integer
+          example: 30
+        currentPage:
+          type: integer
+          example: 1
+        lastPage:
+          type: integer
+          example: 2
+        previous:
+          type: string
+          nullable: true
+          example: null
+        next:
+          type: string
+          nullable: true
+          example: https://plugin.tebex.io/coupons?page=2
+    Coupon:
+      type: object
+      required:
+        - id
+        - code
+        - effective
+        - discount
+        - expire
+        - basket_type
+        - start_date
+        - user_limit
+        - minimum
+        - username
+        - note
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 123
+        code:
+          type: string
+          example: SUMMER10
+        effective:
+          type: object
+          required:
+            - type
+            - packages
+            - categories
+          properties:
+            type:
+              type: string
+              enum:
+                - cart
+                - package
+                - category
+              example: cart
+            packages:
+              type: array
+              items:
+                type: integer
+                format: int64
+            categories:
+              type: array
+              items:
+                type: integer
+                format: int64
+        discount:
+          type: object
+          required:
+            - type
+            - percentage
+            - value
+          properties:
+            type:
+              type: string
+              enum:
+                - percentage
+                - value
+              example: percentage
+            percentage:
+              type: number
+              example: 10
+            value:
+              type: number
+              example: 0
+        expire:
+          type: object
+          required:
+            - redeem_unlimited
+            - expire_never
+            - limit
+            - date
+          properties:
+            redeem_unlimited:
+              type: string
+              description: '`"true"` or `"false"` (a string).'
+              enum:
+                - 'true'
+                - 'false'
+            expire_never:
+              type: string
+              description: '`"true"` or `"false"` (a string).'
+              enum:
+                - 'true'
+                - 'false'
+            limit:
+              type: integer
+              description: How many times the coupon can be used.
+              example: 1
+            date:
+              type: string
+              description: When the coupon expires (ISO 8601). Meaningless when `expire_never` is `"true"`.
+              example: '2025-01-27T12:00:00+00:00'
+        basket_type:
+          type: string
+          enum:
+            - both
+            - single
+            - subscription
+          example: both
+        start_date:
+          type: string
+          description: When the coupon starts (ISO 8601).
+          example: '2025-01-01T00:00:00+00:00'
+        user_limit:
+          type: integer
+          description: How many times one player can use the coupon. 0 for no limit.
+          example: 0
+        minimum:
+          type: number
+          description: The minimum basket value.
+          example: 0
+        username:
+          type: string
+          description: The only player who can use the coupon, or an empty string.
+          example: ''
+        note:
+          type: string
+          example: ''
+    CouponsPage:
+      type: object
+      required:
+        - pagination
+        - data
+      properties:
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Coupon'
+    CouponResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/Coupon'
+    CreateCouponRequest:
+      type: object
+      required:
+        - code
+        - effective_on
+        - discount_type
+      properties:
+        code:
+          type: string
+          maxLength: 128
+          example: SUMMER10
+        effective_on:
+          type: string
+          description: What the coupon applies to. `cart`, `package` and `category` are also accepted.
+          enum:
+            - basket
+            - packages
+            - categories
+          example: basket
+        packages:
+          type: array
+          description: The package IDs, when `effective_on` is `packages`.
+          items:
+            type: integer
+            format: int64
+        categories:
+          type: array
+          description: The category IDs, when `effective_on` is `categories`.
+          items:
+            type: integer
+            format: int64
+        discount_type:
+          type: string
+          description: '`value` is also accepted for `amount`.'
+          enum:
+            - percentage
+            - amount
+          example: percentage
+        discount_percentage:
+          type: number
+          example: 10
+        discount_amount:
+          type: number
+          example: 0
+        redeem_unlimited:
+          type: string
+          description: '`"true"` for no usage limit; then `expire_limit` is ignored.'
+          enum:
+            - 'true'
+            - 'false'
+        expire_limit:
+          type: integer
+          description: How many times the coupon can be used. Defaults to 1.
+          example: 1
+        expire_never:
+          type: string
+          description: '`"true"` for a coupon that never expires; then `expire_date` is ignored.'
+          enum:
+            - 'true'
+            - 'false'
+        expire_date:
+          type: string
+          description: When the coupon expires, in UTC. Any date PHP can parse.
+          example: '2025-12-31 23:59:59'
+        start_date:
+          type: string
+          description: When the coupon starts, in UTC. Any date PHP can parse.
+          example: '2025-01-01 00:00:00'
+        basket_type:
+          type: string
+          enum:
+            - single
+            - subscription
+            - both
+          default: single
+        minimum:
+          type: number
+          description: The minimum basket value. Defaults to 1.
+          example: 1
+        redeem_limit:
+          type: integer
+          description: How many times one player can use the coupon. 0 for no limit.
+          example: 0
+        discount_application_method:
+          type: integer
+          description: How the discount is applied. Defaults to 0.
+          example: 0
+        note:
+          type: string
+          maxLength: 255
+          example: ''
+        username:
+          type: string
+          description: Restrict the coupon to one player (username or platform ID).
+          example: ''
+    GiftCard:
+      type: object
+      required:
+        - id
+        - code
+        - balance
+        - note
+        - void
+        - created_at
+        - expires_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 123
+        code:
+          type: string
+          description: The 16-digit gift card number.
+          example: '0000123456789012'
+        balance:
+          type: object
+          required:
+            - starting
+            - remaining
+            - currency
+          properties:
+            starting:
+              type: string
+              example: '10.00'
+            remaining:
+              type: string
+              example: '10.00'
+            currency:
+              type: string
+              example: GBP
+        note:
+          type: string
+          example: ''
+        void:
+          type: boolean
+          example: false
+        created_at:
+          type: string
+          description: ISO 8601.
+          example: '2025-01-27T12:00:00+00:00'
+        expires_at:
+          type: string
+          nullable: true
+          description: ISO 8601, or null when the gift card does not expire.
+          example: null
+    GiftCardResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/GiftCard'
+    GiftCardsResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/GiftCard'
+        meta:
+          type: object
+          description: Only present when `paginated=true`.
+          properties:
+            pagination:
+              type: object
+              required:
+                - total
+                - count
+                - per_page
+                - current_page
+                - total_pages
+                - links
+              properties:
+                total:
+                  type: integer
+                  example: 30
+                count:
+                  type: integer
+                  example: 25
+                per_page:
+                  type: integer
+                  example: 25
+                current_page:
+                  type: integer
+                  example: 1
+                total_pages:
+                  type: integer
+                  example: 2
+                links:
+                  description: '`previous` and `next` page URLs when there are any (an object); an empty array `[]` otherwise.'
+    CreateGiftCardRequest:
+      type: object
+      required:
+        - amount
+      properties:
+        amount:
+          type: number
+          example: 10
+        note:
+          type: string
+          example: ''
+        expires_at:
+          type: string
+          description: When the gift card expires. Any date PHP can parse; dates in the past are ignored.
+          example: '2025-12-31 23:59:59'
+    TopUpGiftCardRequest:
+      type: object
+      required:
+        - amount
+      properties:
+        amount:
+          type: number
+          example: 5
+    Ban:
+      type: object
+      required:
+        - id
+        - time
+        - ip
+        - reason
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 123
+        time:
+          type: string
+          description: When the ban was created (ISO 8601).
+          example: '2025-01-27T12:00:00+00:00'
+        ip:
+          type: string
+          example: ''
+        reason:
+          type: string
+          example: Chargeback
+        user:
+          type: object
+          description: Only present when the ban is for a player.
+          required:
+            - ign
+            - uuid
+          properties:
+            ign:
+              type: string
+              example: TebexDev
+            uuid:
+              type: string
+              example: 365bfa21803249ee9b634fe890c9d127
+    BansResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ban'
+    BanResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/Ban'
+    CreateBanRequest:
+      type: object
+      properties:
+        user:
+          type: string
+          description: The player's platform ID or username.
+          example: TebexDev
+        ip:
+          type: string
+          example: ''
+        reason:
+          type: string
+          example: Chargeback
+    Sale:
+      type: object
+      required:
+        - id
+        - name
+        - effective
+        - discount
+        - start
+        - expire
+        - order
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 123
+        name:
+          type: string
+          example: Summer Sale
+        effective:
+          type: object
+          required:
+            - type
+            - packages
+            - categories
+          properties:
+            type:
+              type: string
+              enum:
+                - all
+                - package
+                - category
+                - variable_option
+              example: all
+            packages:
+              type: array
+              items:
+                type: integer
+                format: int64
+            categories:
+              type: array
+              items:
+                type: integer
+                format: int64
+        discount:
+          type: object
+          required:
+            - type
+            - percentage
+            - value
+          properties:
+            type:
+              type: string
+              enum:
+                - percentage
+                - amount
+                - commands
+              example: percentage
+            percentage:
+              type: number
+              example: 10
+            value:
+              type: number
+              example: 0
+        start:
+          type: integer
+          format: int64
+          description: Unix timestamp.
+          example: 1735689600
+        expire:
+          type: integer
+          format: int64
+          description: Unix timestamp.
+          example: 1767225599
+        order:
+          type: integer
+          example: 0
+    SalesResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Sale'
+    CommunityGoal:
+      type: object
+      required:
+        - id
+        - created_at
+        - updated_at
+        - account
+        - name
+        - description
+        - image
+        - target
+        - current
+        - repeatable
+        - last_achieved
+        - times_achieved
+        - status
+        - sale
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 123
+        created_at:
+          type: string
+          description: '`Y-m-d H:i:s`.'
+          example: '2025-01-27 12:00:00'
+        updated_at:
+          type: string
+          description: '`Y-m-d H:i:s`.'
+          example: '2025-01-27 12:00:00'
+        account:
+          type: integer
+          format: int64
+          description: The webstore ID.
+          example: 123
+        name:
+          type: string
+          example: Server upgrade
+        description:
+          type: string
+          example: Help us pay for a new server.
+        image:
+          type: string
+          nullable: true
+          description: The image file name, or null.
+          example: null
+        target:
+          type: string
+          description: The goal amount, as a decimal string.
+          example: '100.00'
+        current:
+          type: string
+          description: The amount raised so far, as a decimal string.
+          example: '25.00'
+        repeatable:
+          type: integer
+          description: 1 when the goal starts again once reached, otherwise 0.
+          enum:
+            - 0
+            - 1
+          example: 0
+        last_achieved:
+          type: string
+          nullable: true
+          description: When the goal was last reached (`Y-m-d H:i:s`), or null.
+          example: null
+        times_achieved:
+          type: integer
+          example: 0
+        status:
+          type: string
+          enum:
+            - active
+            - completed
+            - disabled
+          example: active
+        sale:
+          type: integer
+          format: int64
+          description: The sale started when the goal is reached, or 0.
+          example: 0

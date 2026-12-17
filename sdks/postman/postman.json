@@ -1,0 +1,2133 @@
+{
+	"info": {
+		"name": "Tebex Plugin API",
+		"description": {
+		    "content": "The Plugin API is used by game server plugins to deliver purchases (by running commands on the game server)\nand to manage a webstore from the game server.\n\nA plugin implementing this API should, at minimum:\n1. Call `GET /information` on startup to check the secret key and read the store and server details.\n2. Poll `GET /queue` every `meta.next_check` seconds.\n3. When `meta.execute_offline` is true, fetch `GET /queue/offline-commands` and run those commands.\n4. For each player in `players` who is online, fetch `GET /queue/online-commands/{playerId}` and run those\n   commands (respecting `conditions.delay` and `conditions.slots`).\n5. Report each command that ran with `DELETE /queue`. Commands that are not deleted are returned again.\n\n## Authentication\nEvery endpoint except `/ping` and `/versions/{platform}` needs the game server's secret key in the\n`X-Tebex-Secret` header. The key is in the webstore's control panel under Game Servers. The legacy\n`X-Buycraft-Secret` header is also accepted. A missing, unknown or deleted-store key returns `403`.\n\n## Transport\nRequests must use HTTPS. A plain HTTP request is rejected with `400` (\"All requests to this API must be\nsent over HTTPS.\").\n\n## Errors\nErrors raised by the endpoints return `{\"error_code\": <status>, \"error_message\": \"<message>\"}`. Not-found\nerrors raised by the framework use the same shape with a generic message (\"An error occurred while\nprocessing this request. Please try again.\").",
+		    "type": "text/markdown"
+		},
+		"version": "1.0.0",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+	        {
+	            "name": "Platform",
+	            "item": [
+	                        {
+    "name": "/ping",
+                "description": "Returns the text `OK`. Does not need a secret key.",
+                 "item": [
+                            {
+                                "name": "Checks that the API is reachable.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "text/plain",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/ping",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "ping"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Returns the text `OK`. Does not need a secret key."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/versions/:platform",
+                "description": "Does not need a secret key. Returns `404` when the platform is unknown.",
+                 "item": [
+                            {
+                                "name": "Gets the latest released plugin version for a platform.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/versions/:platform",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "versions",
+                                            ":platform"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "platform",
+                                                "value": "",
+                                                "description": "The plugin platform, for example `bukkit`."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Does not need a secret key. Returns `404` when the platform is unknown."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Payments",
+	            "item": [
+	                        {
+    "name": "/payments",
+                "description": "Creates a payment for a player, as if they had bought the packages. Identify the player with `username_id` or `ign`.",
+                 "item": [
+                            {
+                                "name": "Creates a manual payment.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"username_id\": \"<string>\",\n \"ign\": \"<string>\",\n \"price\": \"<number>\",\n \"packages\": \"<string>\",\n \"note\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/payments",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "payments"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Creates a payment for a player, as if they had bought the packages. Identify the player with `username_id` or `ign`."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/payments",
+                "description": "Returns the most recent completed payments, newest first.",
+                 "item": [
+                            {
+                                "name": "Gets the latest completed payments.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/payments",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "payments"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                            {
+                                                "key": "limit",
+                                                "value": "56",
+                                                "description": "How many payments to return, from 1 to 100.",
+                                                "disabled": true
+                                            }
+                                        ]
+                                    },
+                                    "description": "Returns the most recent completed payments, newest first."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/payments/:transactionId",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Gets a payment by its transaction ID.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/payments/:transactionId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "payments",
+                                            ":transactionId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "transactionId",
+                                                "value": "",
+                                                "description": "The payment's transaction ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/payments/:transactionId",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Updates a payment's username or status.",
+                                "request": {
+                                    "method": "PUT",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"username\": \"<string>\",\n \"status\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/payments/:transactionId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "payments",
+                                            ":transactionId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "transactionId",
+                                                "value": "",
+                                                "description": "The payment's transaction ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/payments/:transactionId/note",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Adds a note to a payment.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"note\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/payments/:transactionId/note",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "payments",
+                                            ":transactionId",
+                                            "note"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "transactionId",
+                                                "value": "",
+                                                "description": "The payment's transaction ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/payments/fields/:packageId",
+                "description": "Returns the options a package asks for (custom price, server choice, Discord login, Epic ID and the package's variables). Returns an empty array when the package has none.",
+                 "item": [
+                            {
+                                "name": "Gets the fields a player fills in when buying a package.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/payments/fields/:packageId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "payments",
+                                            "fields",
+                                            ":packageId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "packageId",
+                                                "value": "",
+                                                "description": "The package ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Returns the options a package asks for (custom price, server choice, Discord login, Epic ID and the package's variables). Returns an empty array when the package has none."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/payments?paged&#x3D;1",
+                "description": "Returns payments of any status, newest first, as a page. With `simple=true` the page leaves out the totals (`total`, `last_page`, `last_page_url`), which is faster on large stores.",
+                 "item": [
+                            {
+                                "name": "Gets all payments, 25 per page.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/payments?paged&#x3D;1",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "payments?paged&#x3D;1"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                            {
+                                                "key": "page",
+                                                "value": "56",
+                                                "description": "The page to return.",
+                                                "disabled": true
+                                            },
+                                            {
+                                                "key": "simple",
+                                                "value": "simple_example",
+                                                "description": "`true` to leave the totals out of the page.",
+                                                "disabled": true
+                                            }
+                                        ]
+                                    },
+                                    "description": "Returns payments of any status, newest first, as a page. With `simple=true` the page leaves out the totals (`total`, `last_page`, `last_page_url`), which is faster on large stores."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "CommunityGoals",
+	            "item": [
+	                        {
+    "name": "/community_goals",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Gets the webstore's community goals.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/community_goals",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "community_goals"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/community_goals/:communityGoalId",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Gets a community goal.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/community_goals/:communityGoalId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "community_goals",
+                                            ":communityGoalId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "communityGoalId",
+                                                "value": "",
+                                                "description": "The community goal ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Information",
+	            "item": [
+	                        {
+    "name": "/information",
+                "description": "Plugins should call this on startup to check the secret key. The first call also marks the game server as set up in the control panel.",
+                 "item": [
+                            {
+                                "name": "Gets the webstore and game server that the secret key belongs to.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/information",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "information"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Plugins should call this on startup to check the secret key. The first call also marks the game server as set up in the control panel."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/information",
+                "description": "Stores information about the game server, for server types that use it (such as Discord). The body is passed to the server type's handler; for other server types it is ignored.",
+                 "item": [
+                            {
+                                "name": "Sends information about the game server.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/information",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "information"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Stores information about the game server, for server types that use it (such as Discord). The body is passed to the server type's handler; for other server types it is ignored."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Analytics",
+	            "item": [
+	                        {
+    "name": "/analytics/startup",
+                "description": "Accepts any body and stores nothing.",
+                 "item": [
+                            {
+                                "name": "Reports that the plugin started.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/analytics/startup",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "analytics",
+                                            "startup"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Accepts any body and stores nothing."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "GiftCards",
+	            "item": [
+	                        {
+    "name": "/gift-cards",
+                "description": "The amount cannot be more than the store's maximum basket value.",
+                 "item": [
+                            {
+                                "name": "Creates a gift card.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"amount\": \"<number>\",\n \"note\": \"<string>\",\n \"expires_at\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/gift-cards",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "gift-cards"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "The amount cannot be more than the store's maximum basket value."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/gift-cards",
+                "description": "Returns every gift card, newest first. With `paginated=true` it returns 25 per page and adds `meta.pagination`.",
+                 "item": [
+                            {
+                                "name": "Gets the webstore's gift cards.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/gift-cards",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "gift-cards"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                            {
+                                                "key": "paginated",
+                                                "value": "paginated_example",
+                                                "description": "`true` to return 25 gift cards per page.",
+                                                "disabled": true
+                                            },
+                                            {
+                                                "key": "page",
+                                                "value": "56",
+                                                "description": "The page to return when `paginated=true`.",
+                                                "disabled": true
+                                            }
+                                        ]
+                                    },
+                                    "description": "Returns every gift card, newest first. With `paginated=true` it returns 25 per page and adds `meta.pagination`."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/gift-cards/:giftCardId",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Gets a gift card.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/gift-cards/:giftCardId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "gift-cards",
+                                            ":giftCardId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "giftCardId",
+                                                "value": "",
+                                                "description": "The gift card ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/gift-cards/:giftCardId",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Adds balance to a gift card.",
+                                "request": {
+                                    "method": "PUT",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"amount\": \"<number>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/gift-cards/:giftCardId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "gift-cards",
+                                            ":giftCardId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "giftCardId",
+                                                "value": "",
+                                                "description": "The gift card ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/gift-cards/:giftCardId",
+                "description": "The gift card is kept, with `void` set to true. Returns the gift card.",
+                 "item": [
+                            {
+                                "name": "Voids a gift card.",
+                                "request": {
+                                    "method": "DELETE",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/gift-cards/:giftCardId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "gift-cards",
+                                            ":giftCardId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "giftCardId",
+                                                "value": "",
+                                                "description": "The gift card ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "The gift card is kept, with `void` set to true. Returns the gift card."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/gift-cards/lookup/:code",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Gets a gift card by its code.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/gift-cards/lookup/:code",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "gift-cards",
+                                            "lookup",
+                                            ":code"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "code",
+                                                "value": "",
+                                                "description": "The gift card code."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Checkout",
+	            "item": [
+	                        {
+    "name": "/checkout",
+                "description": "Creates a basket for the player with the package (or opens the category) and returns a link to it. Give `package_id` or `category_id`, and `username` or `username_id`.",
+                 "item": [
+                            {
+                                "name": "Creates a checkout link for a player.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"package_id\": \"<number>\",\n \"category_id\": \"<number>\",\n \"username\": \"<string>\",\n \"username_id\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/checkout",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "checkout"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Creates a basket for the player with the package (or opens the category) and returns a link to it. Give `package_id` or `category_id`, and `username` or `username_id`."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Sales",
+	            "item": [
+	                        {
+    "name": "/sales",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Gets the webstore's active sales.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/sales",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "sales"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Events",
+	            "item": [
+	                        {
+    "name": "/events",
+                "description": "Send up to 1000 events at once. Only `server.join` events are stored; other event types are accepted and dropped.",
+                 "item": [
+                            {
+                                "name": "Reports player events, such as joins.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/events",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "events"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Send up to 1000 events at once. Only `server.join` events are stored; other event types are accepted and dropped."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Listing",
+	            "item": [
+	                        {
+    "name": "/listing",
+                "description": "Returns the store's top-level categories with their subcategories and packages, with any active sale discounts applied. Restricted categories, disabled packages, unpublished packages and categories with no packages are left out. When the store filters packages by server, only this server's packages are included.",
+                 "item": [
+                            {
+                                "name": "Gets the categories and packages for the in-game store.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/listing",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "listing"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Returns the store's top-level categories with their subcategories and packages, with any active sale discounts applied. Restricted categories, disabled packages, unpublished packages and categories with no packages are left out. When the store filters packages by server, only this server's packages are included."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Packages",
+	            "item": [
+	                        {
+    "name": "/package/:packageId",
+                "description": "An unknown package returns `400` (\"Unable to find a package with that ID\"), not `404`.",
+                 "item": [
+                            {
+                                "name": "Gets a package.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/package/:packageId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "package",
+                                            ":packageId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "packageId",
+                                                "value": "",
+                                                "description": "The package ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "An unknown package returns `400` (\"Unable to find a package with that ID\"), not `404`."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/package/:packageId",
+                "description": "Only the fields that are sent are changed. A package locked by Tebex compliance cannot be enabled. The change is recorded in the store's security log.",
+                 "item": [
+                            {
+                                "name": "Updates a package's name, price or disabled state.",
+                                "request": {
+                                    "method": "PUT",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"name\": \"<string>\",\n \"price\": \"<number>\",\n \"disabled\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/package/:packageId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "package",
+                                            ":packageId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "packageId",
+                                                "value": "",
+                                                "description": "The package ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Only the fields that are sent are changed. A package locked by Tebex compliance cannot be enabled. The change is recorded in the store's security log."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/packages",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Gets all of the webstore's packages.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/packages",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "packages"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                            {
+                                                "key": "verbose",
+                                                "value": "true",
+                                                "description": "When present (with any value), each package includes its `description`.",
+                                                "disabled": true
+                                            }
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Bans",
+	            "item": [
+	                        {
+    "name": "/bans",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Bans a player or IP address from the webstore.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"user\": \"<string>\",\n \"ip\": \"<string>\",\n \"reason\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/bans",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "bans"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/bans",
+                "description": "Returns the first 25 bans only; there is no way to request later pages.",
+                 "item": [
+                            {
+                                "name": "Gets the webstore's bans.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/bans",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "bans"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Returns the first 25 bans only; there is no way to request later pages."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/bans/:player",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Removes a player's ban.",
+                                "request": {
+                                    "method": "DELETE",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/bans/:player",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "bans",
+                                            ":player"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "player",
+                                                "value": "",
+                                                "description": "The banned player's platform ID or username."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Coupons",
+	            "item": [
+	                        {
+    "name": "/coupons",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Creates a coupon.",
+                                "request": {
+                                    "method": "POST",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"code\": \"<string>\",\n \"effective_on\": \"<string>\",\n \"packages\": \"<string>\",\n \"categories\": \"<string>\",\n \"discount_type\": \"<string>\",\n \"discount_percentage\": \"<number>\",\n \"discount_amount\": \"<number>\",\n \"redeem_unlimited\": \"<string>\",\n \"expire_limit\": \"<number>\",\n \"expire_never\": \"<string>\",\n \"expire_date\": \"<string>\",\n \"start_date\": \"<string>\",\n \"basket_type\": \"<string>\",\n \"minimum\": \"<number>\",\n \"redeem_limit\": \"<number>\",\n \"discount_application_method\": \"<number>\",\n \"note\": \"<string>\",\n \"username\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/coupons",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "coupons"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/coupons",
+                "description": "Active coupons come first.",
+                 "item": [
+                            {
+                                "name": "Gets the webstore's coupons, 25 per page.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/coupons",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "coupons"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                            {
+                                                "key": "page",
+                                                "value": "56",
+                                                "description": "The page to return.",
+                                                "disabled": true
+                                            }
+                                        ]
+                                    },
+                                    "description": "Active coupons come first."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/coupons/:code/code",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Deletes a coupon by its code.",
+                                "request": {
+                                    "method": "DELETE",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/coupons/:code/code",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "coupons",
+                                            ":code",
+                                            "code"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "code",
+                                                "value": "",
+                                                "description": "The coupon code."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/coupons/:couponId",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Deletes a coupon.",
+                                "request": {
+                                    "method": "DELETE",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/coupons/:couponId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "coupons",
+                                            ":couponId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "couponId",
+                                                "value": "",
+                                                "description": "The coupon ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/coupons/:couponId",
+                "description": "",
+                 "item": [
+                            {
+                                "name": "Gets a coupon.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/coupons/:couponId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "coupons",
+                                            ":couponId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "couponId",
+                                                "value": "",
+                                                "description": "The coupon ID."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": ""
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Queue",
+	            "item": [
+	                        {
+    "name": "/queue",
+                "description": "Removes the given commands so they are not returned again.",
+                 "item": [
+                            {
+                                "name": "Removes commands from the queue after they have run.",
+                                "request": {
+                                    "method": "DELETE",
+                                    "header": [
+                                        {
+                                            "key": "Content-Type",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        },
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "{\n \"ids\": \"<string>\"\n}",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/queue",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "queue"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Removes the given commands so they are not returned again."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/queue",
+                "description": "Returns each player that has at least one command that needs them to be online, and whether there are offline commands to run. Call it again after `meta.next_check` seconds.  Only commands queued in the last 9 months are included, unless `from` is given.",
+                 "item": [
+                            {
+                                "name": "Gets the players who have commands waiting to run.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/queue",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "queue"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                            {
+                                                "key": "from",
+                                                "value": "2025-01-01",
+                                                "description": "Only include commands queued on or after this date. Any date PHP can parse.",
+                                                "disabled": true
+                                            }
+                                        ]
+                                    },
+                                    "description": "Returns each player that has at least one command that needs them to be online, and whether there are offline commands to run. Call it again after `meta.next_check` seconds.  Only commands queued in the last 9 months are included, unless `from` is given."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/queue/offline-commands",
+                "description": "Returns up to 500 commands. `meta.limited` is true when more are waiting; delete the ones that ran and call this again.  `player.id` is Tebex's internal player ID (a string here). `player.uuid` is the player's platform ID (a Steam64 ID, an XUID, a Minecraft UUID without dashes, ...) and is what replaces `{id}` in a command. It is null for offline-mode Minecraft stores.",
+                 "item": [
+                            {
+                                "name": "Gets commands that can run without the player being online.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/queue/offline-commands",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "queue",
+                                            "offline-commands"
+                                        ],
+                                        "variable": [
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Returns up to 500 commands. `meta.limited` is true when more are waiting; delete the ones that ran and call this again.  `player.id` is Tebex's internal player ID (a string here). `player.uuid` is the player's platform ID (a Steam64 ID, an XUID, a Minecraft UUID without dashes, ...) and is what replaces `{id}` in a command. It is null for offline-mode Minecraft stores."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/queue/online-commands/:playerId",
+                "description": "Run these commands only while the player is on the server. Commands that are not deleted with `DELETE /queue` are returned again.",
+                 "item": [
+                            {
+                                "name": "Gets the commands waiting for an online player.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/queue/online-commands/:playerId",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "queue",
+                                            "online-commands",
+                                            ":playerId"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "playerId",
+                                                "value": "",
+                                                "description": "The player's `id` from `GET /queue`."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Run these commands only while the player is on the server. Commands that are not deleted with `DELETE /queue` are returned again."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        },
+	        {
+	            "name": "Players",
+	            "item": [
+	                        {
+    "name": "/player/:playerId/packages",
+                "description": "Returns the packages from the player's completed payments, including packages gifted to them, that have not expired.",
+                 "item": [
+                            {
+                                "name": "Gets the packages a player owns.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/player/:playerId/packages",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "player",
+                                            ":playerId",
+                                            "packages"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "playerId",
+                                                "value": "",
+                                                "description": "The player's platform ID."
+                                            }
+                                        ],
+                                        "query": [
+                                            {
+                                                "key": "package",
+                                                "value": "6276316,6276317",
+                                                "description": "Comma-separated package IDs. Only these packages are returned.",
+                                                "disabled": true
+                                            }
+                                        ]
+                                    },
+                                    "description": "Returns the packages from the player's completed payments, including packages gifted to them, that have not expired."
+                                }
+                            }
+                            ]
+                        },
+	                        {
+    "name": "/user/:player",
+                "description": "Accepts a platform ID or a username. Needs the webstore to be on the Plus plan; otherwise returns `400`.",
+                 "item": [
+                            {
+                                "name": "Looks up a player's purchase history and bans.",
+                                "request": {
+                                    "method": "GET",
+                                    "header": [
+                                        {
+                                            "key": "Accept",
+                                            "value": "application/json",
+                                            "description": "",
+                                            "disabled": false
+                                        }
+                                    ],
+                                    "body": {
+                                        "mode": "raw",
+                                        "raw": "",
+                                        "options": {
+                                            "raw": {
+                                                "language": "json"
+                                            }
+                                        }
+                                    },
+                                    "url": {
+                                        "raw": "{{baseUrl}}/user/:player",
+                                        "host": [
+                                            "{{baseUrl}}"
+                                        ],
+                                        "path": [
+                                            "user",
+                                            ":player"
+                                        ],
+                                        "variable": [
+                                            {
+                                                "key": "player",
+                                                "value": "",
+                                                "description": "The player's platform ID or username."
+                                            }
+                                        ],
+                                        "query": [
+                                        ]
+                                    },
+                                    "description": "Accepts a platform ID or a username. Needs the webstore to be on the Plus plan; otherwise returns `400`."
+                                }
+                            }
+                            ]
+                        }
+	                    ]
+	        }
+    ],
+    "auth": {
+    		"type": "apikey",
+    		"apikey": [
+    			{
+    				"key": "value",
+    				"value": "{{X-Tebex-Secret}}",
+    				"type": "string"
+    			},
+    			{
+    				"key": "key",
+    				"value": "X-Tebex-Secret",
+    				"type": "string"
+    			}
+    		]
+    	},
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "https://plugin.tebex.io",
+			"type": "string"
+        },
+        {
+            "key": "X-Tebex-Secret",
+            "value": "",
+            "type": "string"
+        }
+	]
+}
+

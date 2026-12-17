@@ -1,0 +1,4556 @@
+openapi: 3.0.3
+info:
+  contact:
+    email: tebex-integrations@overwolf.com
+  description: |-
+    The Plugin API is used by game server plugins to deliver purchases (by running commands on the game server)
+    and to manage a webstore from the game server.
+
+    A plugin implementing this API should, at minimum:
+    1. Call `GET /information` on startup to check the secret key and read the store and server details.
+    2. Poll `GET /queue` every `meta.next_check` seconds.
+    3. When `meta.execute_offline` is true, fetch `GET /queue/offline-commands` and run those commands.
+    4. For each player in `players` who is online, fetch `GET /queue/online-commands/{playerId}` and run those
+       commands (respecting `conditions.delay` and `conditions.slots`).
+    5. Report each command that ran with `DELETE /queue`. Commands that are not deleted are returned again.
+
+    ## Authentication
+    Every endpoint except `/ping` and `/versions/{platform}` needs the game server's secret key in the
+    `X-Tebex-Secret` header. The key is in the webstore's control panel under Game Servers. The legacy
+    `X-Buycraft-Secret` header is also accepted. A missing, unknown or deleted-store key returns `403`.
+
+    ## Transport
+    Requests must use HTTPS. A plain HTTP request is rejected with `400` ("All requests to this API must be
+    sent over HTTPS.").
+
+    ## Errors
+    Errors raised by the endpoints return `{"error_code": <status>, "error_message": "<message>"}`. Not-found
+    errors raised by the framework use the same shape with a generic message ("An error occurred while
+    processing this request. Please try again.").
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+  termsOfService: https://tebex.io/terms-creator-agreement
+  title: Tebex Plugin API
+  version: 1.0.0
+servers:
+- url: https://plugin.tebex.io
+security:
+- TebexSecret: []
+tags:
+- description: Unauthenticated endpoints for checking the API and the latest plugin
+    release.
+  name: Platform
+- description: The webstore and game server that the secret key belongs to.
+  name: Information
+- description: Commands waiting to be run on the game server.
+  name: Queue
+- description: The categories and packages shown in the in-game store.
+  name: Listing
+- description: Read and update the webstore's packages.
+  name: Packages
+- description: Create checkout links for players.
+  name: Checkout
+- description: "Read, create and update payments."
+  name: Payments
+- description: Look up players and what they have bought.
+  name: Players
+- description: Report player events such as joins.
+  name: Events
+- description: Manage coupons.
+  name: Coupons
+- description: Manage gift cards.
+  name: GiftCards
+- description: Manage webstore bans.
+  name: Bans
+- description: Read active sales.
+  name: Sales
+- description: Read community goals.
+  name: CommunityGoals
+- description: Plugin analytics.
+  name: Analytics
+paths:
+  /ping:
+    get:
+      description: Returns the text `OK`. Does not need a secret key.
+      operationId: ping
+      responses:
+        "200":
+          content:
+            text/plain:
+              schema:
+                example: OK
+                type: string
+          description: The API is reachable.
+      security: []
+      summary: Checks that the API is reachable.
+      tags:
+      - Platform
+      x-accepts:
+      - text/plain
+  /versions/{platform}:
+    get:
+      description: Does not need a secret key. Returns `404` when the platform is
+        unknown.
+      operationId: getLatestPluginVersion
+      parameters:
+      - description: "The plugin platform, for example `bukkit`."
+        explode: false
+        in: path
+        name: platform
+        required: true
+        schema:
+          example: bukkit
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PluginVersion'
+          description: The latest version.
+        "404":
+          description: No version is published for this platform.
+      security: []
+      summary: Gets the latest released plugin version for a platform.
+      tags:
+      - Platform
+      x-accepts:
+      - application/json
+  /information:
+    get:
+      description: |-
+        Plugins should call this on startup to check the secret key. The first call also marks the
+        game server as set up in the control panel.
+      operationId: getWebstoreInfo
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebstoreInformation'
+          description: The webstore and game server.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets the webstore and game server that the secret key belongs to.
+      tags:
+      - Information
+      x-accepts:
+      - application/json
+    post:
+      description: |-
+        Stores information about the game server, for server types that use it (such as Discord). The
+        body is passed to the server type's handler; for other server types it is ignored.
+      operationId: setServerInformation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+        required: false
+      responses:
+        "204":
+          description: Saved.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Sends information about the game server.
+      tags:
+      - Information
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /queue:
+    delete:
+      description: Removes the given commands so they are not returned again.
+      operationId: deleteCommands
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteCommandsRequest'
+        required: true
+      responses:
+        "204":
+          description: The commands were removed.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "`ids` is missing, is not an array, or contains a value that\
+            \ is not a whole number."
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Removes commands from the queue after they have run.
+      tags:
+      - Queue
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+    get:
+      description: |-
+        Returns each player that has at least one command that needs them to be online, and whether
+        there are offline commands to run. Call it again after `meta.next_check` seconds.
+
+        Only commands queued in the last 9 months are included, unless `from` is given.
+      operationId: getDuePlayers
+      parameters:
+      - description: Only include commands queued on or after this date. Any date
+          PHP can parse.
+        explode: true
+        in: query
+        name: from
+        required: false
+        schema:
+          example: 2025-01-01
+          type: string
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuePlayersResponse'
+          description: The players with commands waiting.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "422":
+          description: '`from` is not a valid date.'
+      summary: Gets the players who have commands waiting to run.
+      tags:
+      - Queue
+      x-accepts:
+      - application/json
+  /queue/offline-commands:
+    get:
+      description: |-
+        Returns up to 500 commands. `meta.limited` is true when more are waiting; delete the ones that
+        ran and call this again.
+
+        `player.id` is Tebex's internal player ID (a string here). `player.uuid` is the player's platform
+        ID (a Steam64 ID, an XUID, a Minecraft UUID without dashes, ...) and is what replaces `{id}` in a
+        command. It is null for offline-mode Minecraft stores.
+      operationId: getOfflineCommands
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfflineCommandsResponse'
+          description: The offline commands.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets commands that can run without the player being online.
+      tags:
+      - Queue
+      x-accepts:
+      - application/json
+  /queue/online-commands/{playerId}:
+    get:
+      description: |-
+        Run these commands only while the player is on the server. Commands that are not deleted with
+        `DELETE /queue` are returned again.
+      operationId: getOnlineCommands
+      parameters:
+      - description: The player's `id` from `GET /queue`.
+        explode: false
+        in: path
+        name: playerId
+        required: true
+        schema:
+          example: 1
+          format: int64
+          type: integer
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnlineCommandsResponse'
+          description: The player's commands.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Gets the commands waiting for an online player.
+      tags:
+      - Queue
+      x-accepts:
+      - application/json
+  /listing:
+    get:
+      description: |-
+        Returns the store's top-level categories with their subcategories and packages, with any active
+        sale discounts applied. Restricted categories, disabled packages, unpublished packages and
+        categories with no packages are left out. When the store filters packages by server, only this
+        server's packages are included.
+      operationId: getListing
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingResponse'
+          description: The listing.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets the categories and packages for the in-game store.
+      tags:
+      - Listing
+      x-accepts:
+      - application/json
+  /packages:
+    get:
+      operationId: getPackages
+      parameters:
+      - description: "When present (with any value), each package includes its `description`."
+        explode: true
+        in: query
+        name: verbose
+        required: false
+        schema:
+          type: boolean
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Package'
+                type: array
+          description: The packages.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets all of the webstore's packages.
+      tags:
+      - Packages
+      x-accepts:
+      - application/json
+  /package/{packageId}:
+    get:
+      description: "An unknown package returns `400` (\"Unable to find a package with\
+        \ that ID\"), not `404`."
+      operationId: getPackage
+      parameters:
+      - description: The package ID.
+        explode: false
+        in: path
+        name: packageId
+        required: true
+        schema:
+          example: 6276316
+          format: int64
+          type: integer
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Package'
+          description: The package.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets a package.
+      tags:
+      - Packages
+      x-accepts:
+      - application/json
+    put:
+      description: |-
+        Only the fields that are sent are changed. A package locked by Tebex compliance cannot be
+        enabled. The change is recorded in the store's security log.
+      operationId: updatePackage
+      parameters:
+      - description: The package ID.
+        explode: false
+        in: path
+        name: packageId
+        required: true
+        schema:
+          example: 6276316
+          format: int64
+          type: integer
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePackageRequest'
+        required: true
+      responses:
+        "200":
+          description: The package was updated. The response body is empty.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: "Updates a package's name, price or disabled state."
+      tags:
+      - Packages
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /checkout:
+    post:
+      description: |-
+        Creates a basket for the player with the package (or opens the category) and returns a link to
+        it. Give `package_id` or `category_id`, and `username` or `username_id`.
+      operationId: createCheckoutUrl
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutUrl'
+          description: The checkout link.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Creates a checkout link for a player.
+      tags:
+      - Checkout
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /payments:
+    get:
+      description: "Returns the most recent completed payments, newest first."
+      operationId: getPayments
+      parameters:
+      - description: "How many payments to return, from 1 to 100."
+        explode: true
+        in: query
+        name: limit
+        required: false
+        schema:
+          default: 90
+          maximum: 100
+          minimum: 1
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Payment'
+                type: array
+          description: The payments.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets the latest completed payments.
+      tags:
+      - Payments
+      x-accepts:
+      - application/json
+    post:
+      description: |-
+        Creates a payment for a player, as if they had bought the packages. Identify the player with
+        `username_id` or `ign`.
+      operationId: createPayment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaymentRequest'
+        required: true
+      responses:
+        "204":
+          description: The payment was created.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Creates a manual payment.
+      tags:
+      - Payments
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /payments?paged=1:
+    get:
+      description: |-
+        Returns payments of any status, newest first, as a page. With `simple=true` the page leaves out
+        the totals (`total`, `last_page`, `last_page_url`), which is faster on large stores.
+      operationId: getPaymentsPaged
+      parameters:
+      - description: The page to return.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          default: 1
+          minimum: 1
+          type: integer
+        style: form
+      - description: '`true` to leave the totals out of the page.'
+        explode: true
+        in: query
+        name: simple
+        required: false
+        schema:
+          enum:
+          - "true"
+          - "false"
+          type: string
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentsPage'
+          description: A page of payments.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: "Gets all payments, 25 per page."
+      tags:
+      - Payments
+      x-accepts:
+      - application/json
+  /payments/fields/{packageId}:
+    get:
+      description: |-
+        Returns the options a package asks for (custom price, server choice, Discord login, Epic ID and
+        the package's variables). Returns an empty array when the package has none.
+      operationId: getPaymentFields
+      parameters:
+      - description: The package ID.
+        explode: false
+        in: path
+        name: packageId
+        required: true
+        schema:
+          example: 6276316
+          format: int64
+          type: integer
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/PaymentField'
+                type: array
+          description: The fields.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Gets the fields a player fills in when buying a package.
+      tags:
+      - Payments
+      x-accepts:
+      - application/json
+  /payments/{transactionId}:
+    get:
+      operationId: getPayment
+      parameters:
+      - description: The payment's transaction ID.
+        explode: false
+        in: path
+        name: transactionId
+        required: true
+        schema:
+          example: tbx-26929122a56954-ab1d16
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+          description: The payment.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          description: "The payment does not exist or belongs to another webstore.\
+            \ The body is `[]`."
+      summary: Gets a payment by its transaction ID.
+      tags:
+      - Payments
+      x-accepts:
+      - application/json
+    put:
+      operationId: updatePayment
+      parameters:
+      - description: The payment's transaction ID.
+        explode: false
+        in: path
+        name: transactionId
+        required: true
+        schema:
+          example: tbx-26929122a56954-ab1d16
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePaymentRequest'
+        required: true
+      responses:
+        "204":
+          description: The payment was updated.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Updates a payment's username or status.
+      tags:
+      - Payments
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /payments/{transactionId}/note:
+    post:
+      operationId: addPaymentNote
+      parameters:
+      - description: The payment's transaction ID.
+        explode: false
+        in: path
+        name: transactionId
+        required: true
+        schema:
+          example: tbx-26929122a56954-ab1d16
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentNoteRequest'
+        required: true
+      responses:
+        "201":
+          description: "The note was added. The body is `[]`."
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Adds a note to a payment.
+      tags:
+      - Payments
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /user/{player}:
+    get:
+      description: |-
+        Accepts a platform ID or a username. Needs the webstore to be on the Plus plan; otherwise
+        returns `400`.
+      operationId: getPlayerLookup
+      parameters:
+      - description: The player's platform ID or username.
+        explode: false
+        in: path
+        name: player
+        required: true
+        schema:
+          example: "76561198000000000"
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerLookup'
+          description: The player's history.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Looks up a player's purchase history and bans.
+      tags:
+      - Players
+      x-accepts:
+      - application/json
+  /player/{playerId}/packages:
+    get:
+      description: |-
+        Returns the packages from the player's completed payments, including packages gifted to them,
+        that have not expired.
+      operationId: getPlayerPackages
+      parameters:
+      - description: The player's platform ID.
+        explode: false
+        in: path
+        name: playerId
+        required: true
+        schema:
+          example: "76561198000000000"
+          type: string
+        style: simple
+      - description: Comma-separated package IDs. Only these packages are returned.
+        explode: true
+        in: query
+        name: package
+        required: false
+        schema:
+          example: "6276316,6276317"
+          type: string
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/PlayerPackage'
+                type: array
+          description: The packages.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Gets the packages a player owns.
+      tags:
+      - Players
+      x-accepts:
+      - application/json
+  /events:
+    post:
+      description: |-
+        Send up to 1000 events at once. Only `server.join` events are stored; other event types are
+        accepted and dropped.
+      operationId: sendEvents
+      requestBody:
+        content:
+          application/json:
+            schema:
+              items:
+                $ref: '#/components/schemas/Event'
+              maxItems: 1000
+              minItems: 1
+              type: array
+        required: true
+      responses:
+        "204":
+          description: The events were accepted.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: "Reports player events, such as joins."
+      tags:
+      - Events
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /coupons:
+    get:
+      description: Active coupons come first.
+      operationId: getCoupons
+      parameters:
+      - description: The page to return.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          default: 1
+          minimum: 1
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponsPage'
+          description: A page of coupons.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: "Gets the webstore's coupons, 25 per page."
+      tags:
+      - Coupons
+      x-accepts:
+      - application/json
+    post:
+      operationId: createCoupon
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCouponRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponResponse'
+          description: The coupon that was created.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Creates a coupon.
+      tags:
+      - Coupons
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /coupons/{couponId}:
+    delete:
+      operationId: deleteCoupon
+      parameters:
+      - description: The coupon ID.
+        explode: false
+        in: path
+        name: couponId
+        required: true
+        schema:
+          example: 123
+          format: int64
+          type: integer
+        style: simple
+      responses:
+        "204":
+          description: The coupon was deleted.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change could not be made.
+      summary: Deletes a coupon.
+      tags:
+      - Coupons
+      x-accepts:
+      - application/json
+    get:
+      operationId: getCoupon
+      parameters:
+      - description: The coupon ID.
+        explode: false
+        in: path
+        name: couponId
+        required: true
+        schema:
+          example: 123
+          format: int64
+          type: integer
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponResponse'
+          description: The coupon.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Gets a coupon.
+      tags:
+      - Coupons
+      x-accepts:
+      - application/json
+  /coupons/{code}/code:
+    delete:
+      operationId: deleteCouponByCode
+      parameters:
+      - description: The coupon code.
+        explode: false
+        in: path
+        name: code
+        required: true
+        schema:
+          example: SUMMER10
+          type: string
+        style: simple
+      responses:
+        "204":
+          description: The coupon was deleted.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change could not be made.
+      summary: Deletes a coupon by its code.
+      tags:
+      - Coupons
+      x-accepts:
+      - application/json
+  /gift-cards:
+    get:
+      description: |-
+        Returns every gift card, newest first. With `paginated=true` it returns 25 per page and adds
+        `meta.pagination`.
+      operationId: getGiftCards
+      parameters:
+      - description: '`true` to return 25 gift cards per page.'
+        explode: true
+        in: query
+        name: paginated
+        required: false
+        schema:
+          enum:
+          - "true"
+          - "false"
+          type: string
+        style: form
+      - description: The page to return when `paginated=true`.
+        explode: true
+        in: query
+        name: page
+        required: false
+        schema:
+          default: 1
+          minimum: 1
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardsResponse'
+          description: The gift cards.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets the webstore's gift cards.
+      tags:
+      - GiftCards
+      x-accepts:
+      - application/json
+    post:
+      description: The amount cannot be more than the store's maximum basket value.
+      operationId: createGiftCard
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGiftCardRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+          description: The gift card that was created.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Creates a gift card.
+      tags:
+      - GiftCards
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /gift-cards/{giftCardId}:
+    delete:
+      description: "The gift card is kept, with `void` set to true. Returns the gift\
+        \ card."
+      operationId: voidGiftCard
+      parameters:
+      - description: The gift card ID.
+        explode: false
+        in: path
+        name: giftCardId
+        required: true
+        schema:
+          example: 123
+          format: int64
+          type: integer
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+          description: The voided gift card.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Voids a gift card.
+      tags:
+      - GiftCards
+      x-accepts:
+      - application/json
+    get:
+      operationId: getGiftCard
+      parameters:
+      - description: The gift card ID.
+        explode: false
+        in: path
+        name: giftCardId
+        required: true
+        schema:
+          example: 123
+          format: int64
+          type: integer
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+          description: The gift card.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Gets a gift card.
+      tags:
+      - GiftCards
+      x-accepts:
+      - application/json
+    put:
+      operationId: topUpGiftCard
+      parameters:
+      - description: The gift card ID.
+        explode: false
+        in: path
+        name: giftCardId
+        required: true
+        schema:
+          example: 123
+          format: int64
+          type: integer
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopUpGiftCardRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+          description: The gift card after the top-up.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change could not be made.
+      summary: Adds balance to a gift card.
+      tags:
+      - GiftCards
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /gift-cards/lookup/{code}:
+    get:
+      operationId: lookupGiftCard
+      parameters:
+      - description: The gift card code.
+        explode: false
+        in: path
+        name: code
+        required: true
+        schema:
+          example: "0000123456789012"
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftCardResponse'
+          description: The gift card.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Gets a gift card by its code.
+      tags:
+      - GiftCards
+      x-accepts:
+      - application/json
+  /bans:
+    get:
+      description: Returns the first 25 bans only; there is no way to request later
+        pages.
+      operationId: getBans
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BansResponse'
+          description: The bans.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets the webstore's bans.
+      tags:
+      - Bans
+      x-accepts:
+      - application/json
+    post:
+      operationId: createBan
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBanRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BanResponse'
+          description: The ban that was created.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change could not be made.
+      summary: Bans a player or IP address from the webstore.
+      tags:
+      - Bans
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+  /bans/{player}:
+    delete:
+      operationId: deleteBan
+      parameters:
+      - description: The banned player's platform ID or username.
+        explode: false
+        in: path
+        name: player
+        required: true
+        schema:
+          example: TebexDev
+          type: string
+        style: simple
+      responses:
+        "204":
+          description: The ban was removed.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request was not valid.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Removes a player's ban.
+      tags:
+      - Bans
+      x-accepts:
+      - application/json
+  /sales:
+    get:
+      operationId: getSales
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesResponse'
+          description: The active sales.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets the webstore's active sales.
+      tags:
+      - Sales
+      x-accepts:
+      - application/json
+  /community_goals:
+    get:
+      operationId: getCommunityGoals
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/CommunityGoal'
+                type: array
+          description: The community goals.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Gets the webstore's community goals.
+      tags:
+      - CommunityGoals
+      x-accepts:
+      - application/json
+  /community_goals/{communityGoalId}:
+    get:
+      operationId: getCommunityGoal
+      parameters:
+      - description: The community goal ID.
+        explode: false
+        in: path
+        name: communityGoalId
+        required: true
+        schema:
+          example: 123
+          format: int64
+          type: integer
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityGoal'
+          description: The community goal.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The resource does not exist or belongs to another webstore.
+      summary: Gets a community goal.
+      tags:
+      - CommunityGoals
+      x-accepts:
+      - application/json
+  /analytics/startup:
+    post:
+      description: Accepts any body and stores nothing.
+      operationId: sendStartupAnalytics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+        required: false
+      responses:
+        "201":
+          description: Accepted. The body is empty.
+        "403":
+          content:
+            application/json:
+              example:
+                error_code: 403
+                error_message: No server could be found with the specified secret
+                  key.
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: "The secret key is missing or unknown, or the webstore has\
+            \ been deleted."
+      summary: Reports that the plugin started.
+      tags:
+      - Analytics
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+components:
+  parameters:
+    packageId:
+      description: The package ID.
+      explode: false
+      in: path
+      name: packageId
+      required: true
+      schema:
+        example: 6276316
+        format: int64
+        type: integer
+      style: simple
+    transactionId:
+      description: The payment's transaction ID.
+      explode: false
+      in: path
+      name: transactionId
+      required: true
+      schema:
+        example: tbx-26929122a56954-ab1d16
+        type: string
+      style: simple
+  responses:
+    BadRequest:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+      description: The request was not valid.
+    Forbidden:
+      content:
+        application/json:
+          example:
+            error_code: 403
+            error_message: No server could be found with the specified secret key.
+          schema:
+            $ref: '#/components/schemas/Error'
+      description: "The secret key is missing or unknown, or the webstore has been\
+        \ deleted."
+    NotFound:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+      description: The resource does not exist or belongs to another webstore.
+    Unprocessable:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+      description: The change could not be made.
+  schemas:
+    Error:
+      example:
+        error_message: Unable to find a package with that ID
+        error_code: 400
+      properties:
+        error_code:
+          description: The HTTP status code.
+          example: 400
+          type: integer
+        error_message:
+          example: Unable to find a package with that ID
+          type: string
+      required:
+      - error_code
+      - error_message
+      type: object
+    PluginVersion:
+      example:
+        version: 13.0.0
+        released: 2024-01-27T12:00:00+0000
+      properties:
+        version:
+          example: 13.0.0
+          type: string
+        released:
+          description: "When the version was released, as `Y-m-d\\TH:i:sO` (for example\
+            \ `2024-01-27T12:00:00+0000`)."
+          example: 2024-01-27T12:00:00+0000
+          type: string
+      required:
+      - released
+      - version
+      type: object
+    Currency:
+      example:
+        symbol: £
+        iso_4217: GBP
+      properties:
+        iso_4217:
+          example: GBP
+          type: string
+        symbol:
+          example: £
+          type: string
+      required:
+      - iso_4217
+      - symbol
+      type: object
+    WebstoreInformation:
+      example:
+        analytics:
+          internal:
+            project: ""
+            key: ""
+        server:
+          name: Minecraft Server
+          id: 123
+        account:
+          public_token: t66x-7cd928b1e9399909e6810edac6dc1fd1eefc57cb
+          domain: https://example.tebex.io
+          name: Tebex Store Example
+          online_mode: true
+          currency:
+            symbol: £
+            iso_4217: GBP
+          id: 123
+          game_type: "Minecraft: Java Edition"
+          log_events: true
+      properties:
+        account:
+          $ref: '#/components/schemas/AccountInfo'
+        server:
+          $ref: '#/components/schemas/ServerInfo'
+        analytics:
+          $ref: '#/components/schemas/WebstoreInformation_analytics'
+      required:
+      - account
+      - analytics
+      - server
+      type: object
+    AccountInfo:
+      example:
+        public_token: t66x-7cd928b1e9399909e6810edac6dc1fd1eefc57cb
+        domain: https://example.tebex.io
+        name: Tebex Store Example
+        online_mode: true
+        currency:
+          symbol: £
+          iso_4217: GBP
+        id: 123
+        game_type: "Minecraft: Java Edition"
+        log_events: true
+      properties:
+        id:
+          example: 123
+          format: int64
+          type: integer
+        domain:
+          description: The webstore's URL.
+          example: https://example.tebex.io
+          type: string
+        name:
+          example: Tebex Store Example
+          type: string
+        currency:
+          $ref: '#/components/schemas/Currency'
+        online_mode:
+          description: Whether the store checks usernames with the platform.
+          example: true
+          type: boolean
+        game_type:
+          description: The store's game type. Offline and Geyser Minecraft stores
+            return `Minecraft (Offline/Geyser)`.
+          example: "Minecraft: Java Edition"
+          type: string
+        log_events:
+          description: Always true.
+          example: true
+          type: boolean
+        public_token:
+          description: "The webstore's public token, as used by the Headless API."
+          example: t66x-7cd928b1e9399909e6810edac6dc1fd1eefc57cb
+          type: string
+      required:
+      - currency
+      - domain
+      - game_type
+      - id
+      - log_events
+      - name
+      - online_mode
+      - public_token
+      type: object
+    ServerInfo:
+      example:
+        name: Minecraft Server
+        id: 123
+      properties:
+        id:
+          example: 123
+          format: int64
+          type: integer
+        name:
+          example: Minecraft Server
+          type: string
+      required:
+      - id
+      - name
+      type: object
+    DuePlayersResponse:
+      example:
+        meta:
+          next_check: 60
+          execute_offline: true
+          more: true
+        players:
+        - name: TebexDev
+          id: 1
+          uuid: 365bfa21803249ee9b634fe890c9d127
+        - name: TebexDev
+          id: 1
+          uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        meta:
+          $ref: '#/components/schemas/DuePlayersResponse_meta'
+        players:
+          items:
+            $ref: '#/components/schemas/DuePlayer'
+          type: array
+      required:
+      - meta
+      - players
+      type: object
+    DuePlayer:
+      example:
+        name: TebexDev
+        id: 1
+        uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        id:
+          description: "Tebex's internal player ID. Pass it to `GET /queue/online-commands/{playerId}`."
+          example: 1
+          format: int64
+          type: integer
+        name:
+          example: TebexDev
+          type: string
+        uuid:
+          description: The player's platform ID. Null for offline-mode Minecraft stores.
+          example: 365bfa21803249ee9b634fe890c9d127
+          nullable: true
+          type: string
+      required:
+      - id
+      - name
+      - uuid
+      type: object
+    DeleteCommandsRequest:
+      example:
+        ids:
+        - 1
+        - 2
+      properties:
+        ids:
+          description: The IDs of the commands that ran.
+          example:
+          - 1
+          - 2
+          items:
+            format: int64
+            type: integer
+          type: array
+      required:
+      - ids
+      type: object
+    CommandPlayer:
+      example:
+        meta:
+          key: ""
+        name: TebexDev
+        id: "1"
+        uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        id:
+          description: "Tebex's internal player ID, as a string."
+          example: "1"
+          type: string
+        name:
+          example: TebexDev
+          type: string
+        uuid:
+          description: "The player's platform ID; replaces `{id}` in commands. Null\
+            \ for offline-mode Minecraft stores."
+          example: 365bfa21803249ee9b634fe890c9d127
+          nullable: true
+          type: string
+        meta:
+          additionalProperties: true
+          description: Platform data about the player. Its keys depend on the game
+            type.
+          nullable: true
+          type: object
+      required:
+      - id
+      - meta
+      - name
+      - uuid
+      type: object
+    OfflineCommand:
+      example:
+        package: 6276316
+        payment: 123
+        id: 1
+        conditions:
+          delay: 0
+        command: "say Thank you for purchasing, {username}"
+        player:
+          meta:
+            key: ""
+          name: TebexDev
+          id: "1"
+          uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        id:
+          example: 1
+          format: int64
+          type: integer
+        command:
+          example: "say Thank you for purchasing, {username}"
+          type: string
+        payment:
+          description: "The payment ID, or null when the command was not created by\
+            \ a payment."
+          example: 123
+          format: int64
+          nullable: true
+          type: integer
+        package:
+          description: "The package ID, or null when the command was not created by\
+            \ a package."
+          example: 6276316
+          format: int64
+          nullable: true
+          type: integer
+        conditions:
+          $ref: '#/components/schemas/OfflineCommand_conditions'
+        player:
+          $ref: '#/components/schemas/CommandPlayer'
+      required:
+      - command
+      - conditions
+      - id
+      - package
+      - payment
+      - player
+      type: object
+    OfflineCommandsResponse:
+      example:
+        meta:
+          limited: false
+        commands:
+        - package: 6276316
+          payment: 123
+          id: 1
+          conditions:
+            delay: 0
+          command: "say Thank you for purchasing, {username}"
+          player:
+            meta:
+              key: ""
+            name: TebexDev
+            id: "1"
+            uuid: 365bfa21803249ee9b634fe890c9d127
+        - package: 6276316
+          payment: 123
+          id: 1
+          conditions:
+            delay: 0
+          command: "say Thank you for purchasing, {username}"
+          player:
+            meta:
+              key: ""
+            name: TebexDev
+            id: "1"
+            uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        meta:
+          $ref: '#/components/schemas/OfflineCommandsResponse_meta'
+        commands:
+          items:
+            $ref: '#/components/schemas/OfflineCommand'
+          type: array
+      required:
+      - commands
+      - meta
+      type: object
+    OnlineCommand:
+      example:
+        package: 6276316
+        payment: 123
+        id: 1
+        conditions:
+          slots: 0
+          delay: 0
+        command: "give {username} diamond 1"
+      properties:
+        id:
+          example: 1
+          format: int64
+          type: integer
+        command:
+          example: "give {username} diamond 1"
+          type: string
+        payment:
+          example: 123
+          format: int64
+          nullable: true
+          type: integer
+        package:
+          example: 6276316
+          format: int64
+          nullable: true
+          type: integer
+        conditions:
+          $ref: '#/components/schemas/OnlineCommand_conditions'
+      required:
+      - command
+      - conditions
+      - id
+      - package
+      - payment
+      type: object
+    OnlineCommandsResponse:
+      example:
+        commands:
+        - package: 6276316
+          payment: 123
+          id: 1
+          conditions:
+            slots: 0
+            delay: 0
+          command: "give {username} diamond 1"
+        - package: 6276316
+          payment: 123
+          id: 1
+          conditions:
+            slots: 0
+            delay: 0
+          command: "give {username} diamond 1"
+        player:
+          meta:
+            key: ""
+          id: 365bfa21803249ee9b634fe890c9d127
+          username: TebexDev
+      properties:
+        player:
+          $ref: '#/components/schemas/OnlineCommandsResponse_player'
+        commands:
+          items:
+            $ref: '#/components/schemas/OnlineCommand'
+          type: array
+      required:
+      - commands
+      - player
+      type: object
+    GuiItem:
+      description: |-
+        The item shown for this entry in an in-game GUI. A string set by the seller, or the integer
+        default (`54` for categories, `339` for packages) when none is set.
+      example: "54"
+    ListingResponse:
+      example:
+        categories:
+        - only_subcategories: true
+          name: Ranks
+          id: 2678688
+          subcategories:
+          - name: VIP Ranks
+            id: 2678689
+            packages:
+            - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+              sale:
+                active: true
+                discount: 2.5
+              price: "10.00"
+              name: VIP
+              id: 6276316
+              gui_item: "54"
+              order: 1
+            - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+              sale:
+                active: true
+                discount: 2.5
+              price: "10.00"
+              name: VIP
+              id: 6276316
+              gui_item: "54"
+              order: 1
+            gui_item: "54"
+            order: 1
+          - name: VIP Ranks
+            id: 2678689
+            packages:
+            - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+              sale:
+                active: true
+                discount: 2.5
+              price: "10.00"
+              name: VIP
+              id: 6276316
+              gui_item: "54"
+              order: 1
+            - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+              sale:
+                active: true
+                discount: 2.5
+              price: "10.00"
+              name: VIP
+              id: 6276316
+              gui_item: "54"
+              order: 1
+            gui_item: "54"
+            order: 1
+          packages:
+          - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+            sale:
+              active: true
+              discount: 2.5
+            price: "10.00"
+            name: VIP
+            id: 6276316
+            gui_item: "54"
+            order: 1
+          - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+            sale:
+              active: true
+              discount: 2.5
+            price: "10.00"
+            name: VIP
+            id: 6276316
+            gui_item: "54"
+            order: 1
+          gui_item: "54"
+          order: 1
+        - only_subcategories: true
+          name: Ranks
+          id: 2678688
+          subcategories:
+          - name: VIP Ranks
+            id: 2678689
+            packages:
+            - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+              sale:
+                active: true
+                discount: 2.5
+              price: "10.00"
+              name: VIP
+              id: 6276316
+              gui_item: "54"
+              order: 1
+            - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+              sale:
+                active: true
+                discount: 2.5
+              price: "10.00"
+              name: VIP
+              id: 6276316
+              gui_item: "54"
+              order: 1
+            gui_item: "54"
+            order: 1
+          - name: VIP Ranks
+            id: 2678689
+            packages:
+            - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+              sale:
+                active: true
+                discount: 2.5
+              price: "10.00"
+              name: VIP
+              id: 6276316
+              gui_item: "54"
+              order: 1
+            - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+              sale:
+                active: true
+                discount: 2.5
+              price: "10.00"
+              name: VIP
+              id: 6276316
+              gui_item: "54"
+              order: 1
+            gui_item: "54"
+            order: 1
+          packages:
+          - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+            sale:
+              active: true
+              discount: 2.5
+            price: "10.00"
+            name: VIP
+            id: 6276316
+            gui_item: "54"
+            order: 1
+          - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+            sale:
+              active: true
+              discount: 2.5
+            price: "10.00"
+            name: VIP
+            id: 6276316
+            gui_item: "54"
+            order: 1
+          gui_item: "54"
+          order: 1
+      properties:
+        categories:
+          items:
+            $ref: '#/components/schemas/ListingCategory'
+          type: array
+      required:
+      - categories
+      type: object
+    ListingCategory:
+      example:
+        only_subcategories: true
+        name: Ranks
+        id: 2678688
+        subcategories:
+        - name: VIP Ranks
+          id: 2678689
+          packages:
+          - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+            sale:
+              active: true
+              discount: 2.5
+            price: "10.00"
+            name: VIP
+            id: 6276316
+            gui_item: "54"
+            order: 1
+          - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+            sale:
+              active: true
+              discount: 2.5
+            price: "10.00"
+            name: VIP
+            id: 6276316
+            gui_item: "54"
+            order: 1
+          gui_item: "54"
+          order: 1
+        - name: VIP Ranks
+          id: 2678689
+          packages:
+          - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+            sale:
+              active: true
+              discount: 2.5
+            price: "10.00"
+            name: VIP
+            id: 6276316
+            gui_item: "54"
+            order: 1
+          - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+            sale:
+              active: true
+              discount: 2.5
+            price: "10.00"
+            name: VIP
+            id: 6276316
+            gui_item: "54"
+            order: 1
+          gui_item: "54"
+          order: 1
+        packages:
+        - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+          sale:
+            active: true
+            discount: 2.5
+          price: "10.00"
+          name: VIP
+          id: 6276316
+          gui_item: "54"
+          order: 1
+        - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+          sale:
+            active: true
+            discount: 2.5
+          price: "10.00"
+          name: VIP
+          id: 6276316
+          gui_item: "54"
+          order: 1
+        gui_item: "54"
+        order: 1
+      properties:
+        id:
+          example: 2678688
+          format: int64
+          type: integer
+        order:
+          example: 1
+          type: integer
+        name:
+          example: Ranks
+          type: string
+        only_subcategories:
+          description: True when the category only shows its subcategories.
+          type: boolean
+        subcategories:
+          items:
+            $ref: '#/components/schemas/ListingSubcategory'
+          type: array
+        packages:
+          items:
+            $ref: '#/components/schemas/ListingPackage'
+          type: array
+        gui_item:
+          description: |-
+            The item shown for this entry in an in-game GUI. A string set by the seller, or the integer
+            default (`54` for categories, `339` for packages) when none is set.
+          example: "54"
+      required:
+      - gui_item
+      - id
+      - name
+      - only_subcategories
+      - order
+      - packages
+      - subcategories
+      type: object
+    ListingSubcategory:
+      example:
+        name: VIP Ranks
+        id: 2678689
+        packages:
+        - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+          sale:
+            active: true
+            discount: 2.5
+          price: "10.00"
+          name: VIP
+          id: 6276316
+          gui_item: "54"
+          order: 1
+        - image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+          sale:
+            active: true
+            discount: 2.5
+          price: "10.00"
+          name: VIP
+          id: 6276316
+          gui_item: "54"
+          order: 1
+        gui_item: "54"
+        order: 1
+      properties:
+        id:
+          example: 2678689
+          format: int64
+          type: integer
+        order:
+          example: 1
+          type: integer
+        name:
+          example: VIP Ranks
+          type: string
+        packages:
+          items:
+            $ref: '#/components/schemas/ListingPackage'
+          type: array
+        gui_item:
+          description: |-
+            The item shown for this entry in an in-game GUI. A string set by the seller, or the integer
+            default (`54` for categories, `339` for packages) when none is set.
+          example: "54"
+      required:
+      - gui_item
+      - id
+      - name
+      - order
+      - packages
+      type: object
+    ListingPackage:
+      example:
+        image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+        sale:
+          active: true
+          discount: 2.5
+        price: "10.00"
+        name: VIP
+        id: 6276316
+        gui_item: "54"
+        order: 1
+      properties:
+        id:
+          example: 6276316
+          format: int64
+          type: integer
+        order:
+          example: 1
+          type: integer
+        name:
+          example: VIP
+          type: string
+        price:
+          description: "The full price before any sale, with two decimal places."
+          example: "10.00"
+          type: string
+        sale:
+          $ref: '#/components/schemas/ListingPackage_sale'
+        image:
+          description: "The image URL (a string), or `false` when there is no image."
+          example: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+        gui_item:
+          description: |-
+            The item shown for this entry in an in-game GUI. A string set by the seller, or the integer
+            default (`54` for categories, `339` for packages) when none is set.
+          example: "54"
+      required:
+      - gui_item
+      - id
+      - image
+      - name
+      - order
+      - price
+      - sale
+      type: object
+    ImageUrl:
+      description: "The image URL (a string), or `false` when there is no image."
+      example: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+    Package:
+      example:
+        variable_giftcard: true
+        disable_quantity: true
+        description: description
+        type: single
+        expiry_period: day
+        servers:
+        - name: Minecraft Server
+          id: 123
+        - name: Minecraft Server
+          id: 123
+        price: 10
+        disabled: true
+        id: 6276316
+        limit_expires: true
+        inherit_commands: true
+        required_packages:
+        - 0
+        - 0
+        image: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+        custom_price: true
+        create_giftcard: false
+        user_limit: 0
+        global_limit: 0
+        show_until: show_until
+        require_any: true
+        choose_server: true
+        user_limit_period: none
+        name: VIP
+        expiry_length: 0
+        category:
+          name: Ranks
+          id: 2678688
+        gui_item: "339"
+        global_limit_period: none
+      properties:
+        id:
+          example: 6276316
+          format: int64
+          type: integer
+        name:
+          example: VIP
+          type: string
+        image:
+          description: "The image URL (a string), or `false` when there is no image."
+          example: https://dunb17ur4ymx4.cloudfront.net/packages/images/example.png
+        price:
+          example: 10
+          type: number
+        expiry_length:
+          description: "How long the package lasts, in `expiry_period` units. 0 when\
+            \ it does not expire."
+          example: 0
+          type: integer
+        expiry_period:
+          enum:
+          - minute
+          - hour
+          - day
+          - week
+          - month
+          - year
+          example: day
+          type: string
+        type:
+          enum:
+          - single
+          - subscription
+          - both
+          example: single
+          type: string
+        category:
+          $ref: '#/components/schemas/Package_category'
+        global_limit:
+          description: How many times the package can be bought by anyone per `global_limit_period`.
+            0 for no limit.
+          example: 0
+          type: integer
+        global_limit_period:
+          $ref: '#/components/schemas/LimitPeriod'
+        user_limit:
+          description: How many times one player can buy the package per `user_limit_period`.
+            0 for no limit.
+          example: 0
+          type: integer
+        user_limit_period:
+          $ref: '#/components/schemas/LimitPeriod'
+        servers:
+          description: The game servers the package's commands run on.
+          items:
+            $ref: '#/components/schemas/ServerInfo'
+          type: array
+        required_packages:
+          description: Packages the player must own before buying this one.
+          items:
+            format: int64
+            type: integer
+          type: array
+        require_any:
+          description: True when owning any one of `required_packages` is enough.
+          type: boolean
+        create_giftcard:
+          description: "The value of the gift card the package creates (a number),\
+            \ or `false` when it creates none."
+          example: false
+        show_until:
+          description: "When the package is removed from the store, or null."
+          nullable: true
+          type: string
+          example: null
+        gui_item:
+          example: "339"
+          type: string
+        disabled:
+          type: boolean
+        disable_quantity:
+          type: boolean
+        custom_price:
+          type: boolean
+        choose_server:
+          type: boolean
+        limit_expires:
+          type: boolean
+        inherit_commands:
+          type: boolean
+        variable_giftcard:
+          type: boolean
+        description:
+          description: The package description. Only present when `verbose` is set
+            on `GET /packages`.
+          type: string
+      required:
+      - category
+      - choose_server
+      - create_giftcard
+      - custom_price
+      - disable_quantity
+      - disabled
+      - expiry_length
+      - expiry_period
+      - global_limit
+      - global_limit_period
+      - gui_item
+      - id
+      - image
+      - inherit_commands
+      - limit_expires
+      - name
+      - price
+      - require_any
+      - required_packages
+      - servers
+      - show_until
+      - type
+      - user_limit
+      - user_limit_period
+      - variable_giftcard
+      type: object
+    LimitPeriod:
+      enum:
+      - none
+      - hourly
+      - daily
+      - weekly
+      - monthly
+      - yearly
+      example: none
+      type: string
+    UpdatePackageRequest:
+      example:
+        price: 9.99
+        name: VIP
+        disabled: false
+      properties:
+        name:
+          example: VIP
+          maxLength: 100
+          type: string
+        price:
+          example: 9.99
+          type: number
+        disabled:
+          example: false
+          type: boolean
+      type: object
+    CheckoutRequest:
+      example:
+        category_id: 0
+        username_id: username_id
+        package_id: 6276316
+        username: TebexDev
+      properties:
+        package_id:
+          description: The package to put in the basket. Used when `category_id` is
+            not given.
+          example: 6276316
+          format: int64
+          type: integer
+        category_id:
+          description: The category to open instead of a package.
+          format: int64
+          type: integer
+        username:
+          description: The player's username.
+          example: TebexDev
+          type: string
+        username_id:
+          description: The player's platform ID. Used when `username` is not given.
+          type: string
+      type: object
+    CheckoutUrl:
+      example:
+        expires: 2025-01-27T12:00:00+00:00
+        ident: c00sxt-d2ac2e77418a55b25292a6bc7a719ad9c529ba2c
+        url: https://example.tebex.io/checkout/packages/add/6276316/single
+      properties:
+        url:
+          example: https://example.tebex.io/checkout/packages/add/6276316/single
+          type: string
+        expires:
+          description: When the link expires (ISO 8601).
+          example: 2025-01-27T12:00:00+00:00
+          type: string
+        ident:
+          description: "The basket identifier, when a basket was created."
+          example: c00sxt-d2ac2e77418a55b25292a6bc7a719ad9c529ba2c
+          nullable: true
+          type: string
+      required:
+      - expires
+      - ident
+      - url
+      type: object
+    PaymentStatus:
+      enum:
+      - Complete
+      - Refund
+      - Chargeback
+      - Pending eCheck
+      - Pending Accept
+      - Pending Verify
+      - Pending Upgrade
+      - Pending Receiver
+      - Pending Capture
+      - Pending Review
+      - Pending Other
+      - Error Incomplete
+      - Error Receiver
+      - Error Price
+      - Error Security
+      - Error Coupon
+      - Error Commands
+      - Declined
+      - Pending Checkout
+      - Payment Processing
+      example: Complete
+      type: string
+    Payment:
+      example:
+        date: 2025-01-27T12:00:00+00:00
+        creator_code: creator_code
+        amount: "10.00"
+        notes:
+        - note: Refunded in-game items.
+          created_at: 2025-01-27 12:00:00
+        - note: Refunded in-game items.
+          created_at: 2025-01-27 12:00:00
+        currency:
+          symbol: £
+          iso_4217: GBP
+        id: 12345
+        packages:
+        - quantity: 1
+          name: VIP
+          id: 6276316
+        - quantity: 1
+          name: VIP
+          id: 6276316
+        gateway:
+          name: PayPal
+          id: 1
+        email: customer@example.com
+        status: Complete
+        player:
+          name: TebexDev
+          id: 1
+          uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        id:
+          example: 12345
+          format: int64
+          type: integer
+        amount:
+          description: "The amount paid, with two decimal places."
+          example: "10.00"
+          type: string
+        date:
+          description: When the payment was made (ISO 8601).
+          example: 2025-01-27T12:00:00+00:00
+          type: string
+        gateway:
+          $ref: '#/components/schemas/Payment_gateway'
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        email:
+          example: customer@example.com
+          type: string
+        player:
+          $ref: '#/components/schemas/Payment_player'
+        packages:
+          items:
+            $ref: '#/components/schemas/Payment_packages_inner'
+          type: array
+        notes:
+          items:
+            $ref: '#/components/schemas/Payment_notes_inner'
+          type: array
+        creator_code:
+          nullable: true
+          type: string
+          example: null
+      required:
+      - amount
+      - creator_code
+      - currency
+      - date
+      - email
+      - gateway
+      - id
+      - notes
+      - packages
+      - player
+      - status
+      type: object
+    PaymentsPage:
+      description: "A page of payments. `total`, `last_page` and `last_page_url` are\
+        \ left out when `simple=true`."
+      example:
+        first_page_url: https://plugin.tebex.io/payments?paged=1&page=1
+        path: https://plugin.tebex.io/payments
+        per_page: 25
+        total: 100
+        data:
+        - date: 2025-01-27T12:00:00+00:00
+          creator_code: creator_code
+          amount: "10.00"
+          notes:
+          - note: Refunded in-game items.
+            created_at: 2025-01-27 12:00:00
+          - note: Refunded in-game items.
+            created_at: 2025-01-27 12:00:00
+          currency:
+            symbol: £
+            iso_4217: GBP
+          id: 12345
+          packages:
+          - quantity: 1
+            name: VIP
+            id: 6276316
+          - quantity: 1
+            name: VIP
+            id: 6276316
+          gateway:
+            name: PayPal
+            id: 1
+          email: customer@example.com
+          status: Complete
+          player:
+            name: TebexDev
+            id: 1
+            uuid: 365bfa21803249ee9b634fe890c9d127
+        - date: 2025-01-27T12:00:00+00:00
+          creator_code: creator_code
+          amount: "10.00"
+          notes:
+          - note: Refunded in-game items.
+            created_at: 2025-01-27 12:00:00
+          - note: Refunded in-game items.
+            created_at: 2025-01-27 12:00:00
+          currency:
+            symbol: £
+            iso_4217: GBP
+          id: 12345
+          packages:
+          - quantity: 1
+            name: VIP
+            id: 6276316
+          - quantity: 1
+            name: VIP
+            id: 6276316
+          gateway:
+            name: PayPal
+            id: 1
+          email: customer@example.com
+          status: Complete
+          player:
+            name: TebexDev
+            id: 1
+            uuid: 365bfa21803249ee9b634fe890c9d127
+        last_page: 4
+        last_page_url: https://plugin.tebex.io/payments?paged=1&page=4
+        next_page_url: https://plugin.tebex.io/payments?paged=1&page=2
+        from: 1
+        to: 25
+        prev_page_url: prev_page_url
+        current_page: 1
+      properties:
+        current_page:
+          example: 1
+          type: integer
+        data:
+          items:
+            $ref: '#/components/schemas/Payment'
+          type: array
+        first_page_url:
+          example: https://plugin.tebex.io/payments?paged=1&page=1
+          type: string
+        from:
+          example: 1
+          nullable: true
+          type: integer
+        last_page:
+          example: 4
+          type: integer
+        last_page_url:
+          example: https://plugin.tebex.io/payments?paged=1&page=4
+          type: string
+        next_page_url:
+          example: https://plugin.tebex.io/payments?paged=1&page=2
+          nullable: true
+          type: string
+        path:
+          example: https://plugin.tebex.io/payments
+          type: string
+        per_page:
+          example: 25
+          type: integer
+        prev_page_url:
+          nullable: true
+          type: string
+          example: null
+        to:
+          example: 25
+          nullable: true
+          type: integer
+        total:
+          example: 100
+          type: integer
+      required:
+      - current_page
+      - data
+      - first_page_url
+      - from
+      - next_page_url
+      - path
+      - per_page
+      - prev_page_url
+      - to
+      type: object
+    PaymentField:
+      description: |-
+        A field the player fills in when buying a package. `id` and `name` are `price`, `server`,
+        `discord_id` or `epic_id` for the built-in fields; for package variables `id` is the variable's
+        numeric ID and `name` its identifier.
+      example:
+        textValidation: ""
+        name: server
+        options: ""
+        description: Select a server to run commands on
+        usernameValidation:
+          game_type_id: 0
+        rules: ""
+        id: server
+        type: dropdown
+        value: Custom Price
+      properties:
+        id:
+          description: "The field ID (a string for built-in fields, an integer for\
+            \ variables)."
+          example: server
+        name:
+          example: server
+          type: string
+        value:
+          description: Only on the custom price field.
+          example: Custom Price
+          type: string
+        description:
+          example: Select a server to run commands on
+          type: string
+        type:
+          description: "`numeric`, `dropdown`, `discord_id`, `epic_id`, or a variable\
+            \ type such as `text`, `alpha`, `username`."
+          example: dropdown
+          type: string
+        options:
+          description: "The choices for a dropdown (an array), or `false` for other\
+            \ variable types."
+        textValidation:
+          description: "The validation rules for a `text` variable (an object), or\
+            \ `false` for other types."
+        rules:
+          description: |-
+            Length rules for the field (an object such as `{"min_length": 1, "max_length": 100}`). An empty
+            array `[]` on the `discord_id` and `epic_id` fields. Not sent on the `server` field.
+        usernameValidation:
+          $ref: '#/components/schemas/PaymentField_usernameValidation'
+      required:
+      - description
+      - id
+      - name
+      - type
+      type: object
+    CreatePaymentRequest:
+      example:
+        ign: TebexDev
+        note: note
+        price: 10
+        username_id: username_id
+        packages:
+        - options:
+            key: ""
+          id: 6276316
+        - options:
+            key: ""
+          id: 6276316
+      properties:
+        username_id:
+          description: The player's platform ID. Takes priority over `ign`.
+          type: string
+        ign:
+          description: The player's username.
+          example: TebexDev
+          type: string
+        price:
+          description: The amount the player paid.
+          example: 10
+          type: number
+        packages:
+          items:
+            $ref: '#/components/schemas/CreatePaymentRequest_packages_inner'
+          type: array
+        note:
+          description: A note to add to the payment.
+          type: string
+      required:
+      - packages
+      - price
+      type: object
+    UpdatePaymentRequest:
+      example:
+        username: username
+        status: complete
+      properties:
+        username:
+          description: The new username for the payment.
+          type: string
+        status:
+          description: The new status.
+          example: complete
+          type: string
+      type: object
+    PaymentNoteRequest:
+      example:
+        note: Refunded in-game items.
+      properties:
+        note:
+          example: Refunded in-game items.
+          minLength: 1
+          type: string
+      required:
+      - note
+      type: object
+    PlayerLookup:
+      example:
+        purchaseTotals:
+          GBP: 10
+        chargebackRate: 0
+        payments:
+        - txn_id: tbx-26929122a56954-ab1d16
+          price: 10
+          currency: GBP
+          time: 1737979200
+          status: 1
+        - txn_id: tbx-26929122a56954-ab1d16
+          price: 10
+          currency: GBP
+          time: 1737979200
+          status: 1
+        banCount: 0
+        player:
+          plugin_username_id: 1
+          meta: "{\"avatar\":\"https://example.com/avatar.png\"}"
+          id: "76561198000000000"
+          username: TebexDev
+      properties:
+        player:
+          $ref: '#/components/schemas/PlayerLookup_player'
+        banCount:
+          example: 0
+          type: integer
+        chargebackRate:
+          description: The percentage of the player's payments that were charged back.
+          example: 0
+          type: number
+        payments:
+          items:
+            $ref: '#/components/schemas/PlayerLookup_payments_inner'
+          type: array
+        purchaseTotals:
+          description: |-
+            The total spent on completed payments, keyed by currency code (an object such as
+            `{"GBP": 10}`). An empty array `[]` when the player has no completed payments.
+          example:
+            GBP: 10
+      required:
+      - banCount
+      - chargebackRate
+      - payments
+      - player
+      - purchaseTotals
+      type: object
+    PlayerPackage:
+      example:
+        txn_id: tbx-26929122a56954-ab1d16
+        date: 2025-01-27T12:00:00+00:00
+        quantity: 1
+        package:
+          name: VIP
+          id: 6276316
+      properties:
+        txn_id:
+          example: tbx-26929122a56954-ab1d16
+          type: string
+        date:
+          description: When the payment was made (ISO 8601).
+          example: 2025-01-27T12:00:00+00:00
+          type: string
+        quantity:
+          example: 1
+          type: integer
+        package:
+          $ref: '#/components/schemas/PlayerPackage_package'
+      required:
+      - date
+      - package
+      - quantity
+      - txn_id
+      type: object
+    Event:
+      example:
+        event_type: server.join
+        event_date: 2025-01-27 12:00:00
+        ip: 127.0.0.1
+        username_id: "76561198000000000"
+      properties:
+        username_id:
+          description: The player's platform ID.
+          example: "76561198000000000"
+          maxLength: 64
+          type: string
+        event_type:
+          description: The event type. Only `server.join` is stored.
+          example: server.join
+          type: string
+        event_date:
+          description: When the event happened. Any date PHP can parse.
+          example: 2025-01-27 12:00:00
+          type: string
+        ip:
+          description: The player's IP address.
+          example: 127.0.0.1
+          type: string
+      required:
+      - event_date
+      - event_type
+      - username_id
+      type: object
+    Pagination:
+      example:
+        next: https://plugin.tebex.io/coupons?page=2
+        totalResults: 30
+        lastPage: 2
+        previous: previous
+        currentPage: 1
+      properties:
+        totalResults:
+          example: 30
+          type: integer
+        currentPage:
+          example: 1
+          type: integer
+        lastPage:
+          example: 2
+          type: integer
+        previous:
+          nullable: true
+          type: string
+          example: null
+        next:
+          example: https://plugin.tebex.io/coupons?page=2
+          nullable: true
+          type: string
+      required:
+      - currentPage
+      - lastPage
+      - next
+      - previous
+      - totalResults
+      type: object
+    Coupon:
+      example:
+        effective:
+          categories:
+          - 6
+          - 6
+          type: cart
+          packages:
+          - 0
+          - 0
+        note: ""
+        code: SUMMER10
+        expire:
+          date: 2025-01-27T12:00:00+00:00
+          redeem_unlimited: "true"
+          limit: 1
+          expire_never: "true"
+        basket_type: both
+        discount:
+          percentage: 10
+          type: percentage
+          value: 0
+        id: 123
+        user_limit: 0
+        minimum: 0
+        start_date: 2025-01-01T00:00:00+00:00
+        username: ""
+      properties:
+        id:
+          example: 123
+          format: int64
+          type: integer
+        code:
+          example: SUMMER10
+          type: string
+        effective:
+          $ref: '#/components/schemas/Coupon_effective'
+        discount:
+          $ref: '#/components/schemas/Coupon_discount'
+        expire:
+          $ref: '#/components/schemas/Coupon_expire'
+        basket_type:
+          enum:
+          - both
+          - single
+          - subscription
+          example: both
+          type: string
+        start_date:
+          description: When the coupon starts (ISO 8601).
+          example: 2025-01-01T00:00:00+00:00
+          type: string
+        user_limit:
+          description: How many times one player can use the coupon. 0 for no limit.
+          example: 0
+          type: integer
+        minimum:
+          description: The minimum basket value.
+          example: 0
+          type: number
+        username:
+          description: "The only player who can use the coupon, or an empty string."
+          example: ""
+          type: string
+        note:
+          example: ""
+          type: string
+      required:
+      - basket_type
+      - code
+      - discount
+      - effective
+      - expire
+      - id
+      - minimum
+      - note
+      - start_date
+      - user_limit
+      - username
+      type: object
+    CouponsPage:
+      example:
+        pagination:
+          next: https://plugin.tebex.io/coupons?page=2
+          totalResults: 30
+          lastPage: 2
+          previous: previous
+          currentPage: 1
+        data:
+        - effective:
+            categories:
+            - 6
+            - 6
+            type: cart
+            packages:
+            - 0
+            - 0
+          note: ""
+          code: SUMMER10
+          expire:
+            date: 2025-01-27T12:00:00+00:00
+            redeem_unlimited: "true"
+            limit: 1
+            expire_never: "true"
+          basket_type: both
+          discount:
+            percentage: 10
+            type: percentage
+            value: 0
+          id: 123
+          user_limit: 0
+          minimum: 0
+          start_date: 2025-01-01T00:00:00+00:00
+          username: ""
+        - effective:
+            categories:
+            - 6
+            - 6
+            type: cart
+            packages:
+            - 0
+            - 0
+          note: ""
+          code: SUMMER10
+          expire:
+            date: 2025-01-27T12:00:00+00:00
+            redeem_unlimited: "true"
+            limit: 1
+            expire_never: "true"
+          basket_type: both
+          discount:
+            percentage: 10
+            type: percentage
+            value: 0
+          id: 123
+          user_limit: 0
+          minimum: 0
+          start_date: 2025-01-01T00:00:00+00:00
+          username: ""
+      properties:
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+        data:
+          items:
+            $ref: '#/components/schemas/Coupon'
+          type: array
+      required:
+      - data
+      - pagination
+      type: object
+    CouponResponse:
+      example:
+        data:
+          effective:
+            categories:
+            - 6
+            - 6
+            type: cart
+            packages:
+            - 0
+            - 0
+          note: ""
+          code: SUMMER10
+          expire:
+            date: 2025-01-27T12:00:00+00:00
+            redeem_unlimited: "true"
+            limit: 1
+            expire_never: "true"
+          basket_type: both
+          discount:
+            percentage: 10
+            type: percentage
+            value: 0
+          id: 123
+          user_limit: 0
+          minimum: 0
+          start_date: 2025-01-01T00:00:00+00:00
+          username: ""
+      properties:
+        data:
+          $ref: '#/components/schemas/Coupon'
+      required:
+      - data
+      type: object
+    CreateCouponRequest:
+      example:
+        note: ""
+        code: SUMMER10
+        expire_limit: 1
+        discount_amount: 0
+        redeem_unlimited: "true"
+        basket_type: single
+        discount_percentage: 10
+        packages:
+        - 0
+        - 0
+        discount_type: percentage
+        effective_on: basket
+        expire_date: 2025-12-31 23:59:59
+        categories:
+        - 6
+        - 6
+        redeem_limit: 0
+        minimum: 1
+        discount_application_method: 0
+        expire_never: "true"
+        start_date: 2025-01-01 00:00:00
+        username: ""
+      properties:
+        code:
+          example: SUMMER10
+          maxLength: 128
+          type: string
+        effective_on:
+          description: "What the coupon applies to. `cart`, `package` and `category`\
+            \ are also accepted."
+          enum:
+          - basket
+          - packages
+          - categories
+          example: basket
+          type: string
+        packages:
+          description: "The package IDs, when `effective_on` is `packages`."
+          items:
+            format: int64
+            type: integer
+          type: array
+        categories:
+          description: "The category IDs, when `effective_on` is `categories`."
+          items:
+            format: int64
+            type: integer
+          type: array
+        discount_type:
+          description: '`value` is also accepted for `amount`.'
+          enum:
+          - percentage
+          - amount
+          example: percentage
+          type: string
+        discount_percentage:
+          example: 10
+          type: number
+        discount_amount:
+          example: 0
+          type: number
+        redeem_unlimited:
+          description: '`"true"` for no usage limit; then `expire_limit` is ignored.'
+          enum:
+          - "true"
+          - "false"
+          type: string
+        expire_limit:
+          description: How many times the coupon can be used. Defaults to 1.
+          example: 1
+          type: integer
+        expire_never:
+          description: '`"true"` for a coupon that never expires; then `expire_date`
+            is ignored.'
+          enum:
+          - "true"
+          - "false"
+          type: string
+        expire_date:
+          description: "When the coupon expires, in UTC. Any date PHP can parse."
+          example: 2025-12-31 23:59:59
+          type: string
+        start_date:
+          description: "When the coupon starts, in UTC. Any date PHP can parse."
+          example: 2025-01-01 00:00:00
+          type: string
+        basket_type:
+          default: single
+          enum:
+          - single
+          - subscription
+          - both
+          type: string
+        minimum:
+          description: The minimum basket value. Defaults to 1.
+          example: 1
+          type: number
+        redeem_limit:
+          description: How many times one player can use the coupon. 0 for no limit.
+          example: 0
+          type: integer
+        discount_application_method:
+          description: How the discount is applied. Defaults to 0.
+          example: 0
+          type: integer
+        note:
+          example: ""
+          maxLength: 255
+          type: string
+        username:
+          description: Restrict the coupon to one player (username or platform ID).
+          example: ""
+          type: string
+      required:
+      - code
+      - discount_type
+      - effective_on
+      type: object
+    GiftCard:
+      example:
+        note: ""
+        code: "0000123456789012"
+        void: false
+        expires_at: expires_at
+        balance:
+          currency: GBP
+          starting: "10.00"
+          remaining: "10.00"
+        created_at: 2025-01-27T12:00:00+00:00
+        id: 123
+      properties:
+        id:
+          example: 123
+          format: int64
+          type: integer
+        code:
+          description: The 16-digit gift card number.
+          example: "0000123456789012"
+          type: string
+        balance:
+          $ref: '#/components/schemas/GiftCard_balance'
+        note:
+          example: ""
+          type: string
+        void:
+          example: false
+          type: boolean
+        created_at:
+          description: ISO 8601.
+          example: 2025-01-27T12:00:00+00:00
+          type: string
+        expires_at:
+          description: "ISO 8601, or null when the gift card does not expire."
+          nullable: true
+          type: string
+          example: null
+      required:
+      - balance
+      - code
+      - created_at
+      - expires_at
+      - id
+      - note
+      - void
+      type: object
+    GiftCardResponse:
+      example:
+        data:
+          note: ""
+          code: "0000123456789012"
+          void: false
+          expires_at: expires_at
+          balance:
+            currency: GBP
+            starting: "10.00"
+            remaining: "10.00"
+          created_at: 2025-01-27T12:00:00+00:00
+          id: 123
+      properties:
+        data:
+          $ref: '#/components/schemas/GiftCard'
+      required:
+      - data
+      type: object
+    GiftCardsResponse:
+      example:
+        data:
+        - note: ""
+          code: "0000123456789012"
+          void: false
+          expires_at: expires_at
+          balance:
+            currency: GBP
+            starting: "10.00"
+            remaining: "10.00"
+          created_at: 2025-01-27T12:00:00+00:00
+          id: 123
+        - note: ""
+          code: "0000123456789012"
+          void: false
+          expires_at: expires_at
+          balance:
+            currency: GBP
+            starting: "10.00"
+            remaining: "10.00"
+          created_at: 2025-01-27T12:00:00+00:00
+          id: 123
+        meta:
+          pagination:
+            per_page: 25
+            total: 30
+            count: 25
+            links: ""
+            total_pages: 2
+            current_page: 1
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/GiftCard'
+          type: array
+        meta:
+          $ref: '#/components/schemas/GiftCardsResponse_meta'
+      required:
+      - data
+      type: object
+    CreateGiftCardRequest:
+      example:
+        note: ""
+        amount: 10
+        expires_at: 2025-12-31 23:59:59
+      properties:
+        amount:
+          example: 10
+          type: number
+        note:
+          example: ""
+          type: string
+        expires_at:
+          description: When the gift card expires. Any date PHP can parse; dates in
+            the past are ignored.
+          example: 2025-12-31 23:59:59
+          type: string
+      required:
+      - amount
+      type: object
+    TopUpGiftCardRequest:
+      example:
+        amount: 5
+      properties:
+        amount:
+          example: 5
+          type: number
+      required:
+      - amount
+      type: object
+    Ban:
+      example:
+        reason: Chargeback
+        ip: ""
+        id: 123
+        time: 2025-01-27T12:00:00+00:00
+        user:
+          ign: TebexDev
+          uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        id:
+          example: 123
+          format: int64
+          type: integer
+        time:
+          description: When the ban was created (ISO 8601).
+          example: 2025-01-27T12:00:00+00:00
+          type: string
+        ip:
+          example: ""
+          type: string
+        reason:
+          example: Chargeback
+          type: string
+        user:
+          $ref: '#/components/schemas/Ban_user'
+      required:
+      - id
+      - ip
+      - reason
+      - time
+      type: object
+    BansResponse:
+      example:
+        data:
+        - reason: Chargeback
+          ip: ""
+          id: 123
+          time: 2025-01-27T12:00:00+00:00
+          user:
+            ign: TebexDev
+            uuid: 365bfa21803249ee9b634fe890c9d127
+        - reason: Chargeback
+          ip: ""
+          id: 123
+          time: 2025-01-27T12:00:00+00:00
+          user:
+            ign: TebexDev
+            uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/Ban'
+          type: array
+      required:
+      - data
+      type: object
+    BanResponse:
+      example:
+        data:
+          reason: Chargeback
+          ip: ""
+          id: 123
+          time: 2025-01-27T12:00:00+00:00
+          user:
+            ign: TebexDev
+            uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        data:
+          $ref: '#/components/schemas/Ban'
+      required:
+      - data
+      type: object
+    CreateBanRequest:
+      example:
+        reason: Chargeback
+        ip: ""
+        user: TebexDev
+      properties:
+        user:
+          description: The player's platform ID or username.
+          example: TebexDev
+          type: string
+        ip:
+          example: ""
+          type: string
+        reason:
+          example: Chargeback
+          type: string
+      type: object
+    Sale:
+      example:
+        effective:
+          categories:
+          - 6
+          - 6
+          type: all
+          packages:
+          - 0
+          - 0
+        expire: 1767225599
+        name: Summer Sale
+        start: 1735689600
+        discount:
+          percentage: 10
+          type: percentage
+          value: 0
+        id: 123
+        order: 0
+      properties:
+        id:
+          example: 123
+          format: int64
+          type: integer
+        name:
+          example: Summer Sale
+          type: string
+        effective:
+          $ref: '#/components/schemas/Sale_effective'
+        discount:
+          $ref: '#/components/schemas/Sale_discount'
+        start:
+          description: Unix timestamp.
+          example: 1735689600
+          format: int64
+          type: integer
+        expire:
+          description: Unix timestamp.
+          example: 1767225599
+          format: int64
+          type: integer
+        order:
+          example: 0
+          type: integer
+      required:
+      - discount
+      - effective
+      - expire
+      - id
+      - name
+      - order
+      - start
+      type: object
+    SalesResponse:
+      example:
+        data:
+        - effective:
+            categories:
+            - 6
+            - 6
+            type: all
+            packages:
+            - 0
+            - 0
+          expire: 1767225599
+          name: Summer Sale
+          start: 1735689600
+          discount:
+            percentage: 10
+            type: percentage
+            value: 0
+          id: 123
+          order: 0
+        - effective:
+            categories:
+            - 6
+            - 6
+            type: all
+            packages:
+            - 0
+            - 0
+          expire: 1767225599
+          name: Summer Sale
+          start: 1735689600
+          discount:
+            percentage: 10
+            type: percentage
+            value: 0
+          id: 123
+          order: 0
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/Sale'
+          type: array
+      required:
+      - data
+      type: object
+    CommunityGoal:
+      example:
+        image: image
+        times_achieved: 0
+        created_at: 2025-01-27 12:00:00
+        description: Help us pay for a new server.
+        target: "100.00"
+        current: "25.00"
+        sale: 0
+        updated_at: 2025-01-27 12:00:00
+        last_achieved: last_achieved
+        repeatable: 0
+        name: Server upgrade
+        id: 123
+        account: 123
+        status: active
+      properties:
+        id:
+          example: 123
+          format: int64
+          type: integer
+        created_at:
+          description: '`Y-m-d H:i:s`.'
+          example: 2025-01-27 12:00:00
+          type: string
+        updated_at:
+          description: '`Y-m-d H:i:s`.'
+          example: 2025-01-27 12:00:00
+          type: string
+        account:
+          description: The webstore ID.
+          example: 123
+          format: int64
+          type: integer
+        name:
+          example: Server upgrade
+          type: string
+        description:
+          example: Help us pay for a new server.
+          type: string
+        image:
+          description: "The image file name, or null."
+          nullable: true
+          type: string
+          example: null
+        target:
+          description: "The goal amount, as a decimal string."
+          example: "100.00"
+          type: string
+        current:
+          description: "The amount raised so far, as a decimal string."
+          example: "25.00"
+          type: string
+        repeatable:
+          description: "1 when the goal starts again once reached, otherwise 0."
+          enum:
+          - 0
+          - 1
+          example: 0
+          type: integer
+        last_achieved:
+          description: "When the goal was last reached (`Y-m-d H:i:s`), or null."
+          nullable: true
+          type: string
+          example: null
+        times_achieved:
+          example: 0
+          type: integer
+        status:
+          enum:
+          - active
+          - completed
+          - disabled
+          example: active
+          type: string
+        sale:
+          description: "The sale started when the goal is reached, or 0."
+          example: 0
+          format: int64
+          type: integer
+      required:
+      - account
+      - created_at
+      - current
+      - description
+      - id
+      - image
+      - last_achieved
+      - name
+      - repeatable
+      - sale
+      - status
+      - target
+      - times_achieved
+      - updated_at
+      type: object
+    WebstoreInformation_analytics_internal:
+      example:
+        project: ""
+        key: ""
+      properties:
+        project:
+          example: ""
+          type: string
+        key:
+          example: ""
+          type: string
+      required:
+      - key
+      - project
+      type: object
+    WebstoreInformation_analytics:
+      description: Not used. Always contains empty strings.
+      example:
+        internal:
+          project: ""
+          key: ""
+      properties:
+        internal:
+          $ref: '#/components/schemas/WebstoreInformation_analytics_internal'
+      required:
+      - internal
+      type: object
+    DuePlayersResponse_meta:
+      example:
+        next_check: 60
+        execute_offline: true
+        more: true
+      properties:
+        execute_offline:
+          description: True when there are offline commands to fetch.
+          type: boolean
+        next_check:
+          description: "Seconds to wait before calling `GET /queue` again (120 on\
+            \ the free plan, otherwise 60)."
+          example: 60
+          type: integer
+        more:
+          description: Always false.
+          type: boolean
+      required:
+      - execute_offline
+      - more
+      - next_check
+      type: object
+    OfflineCommand_conditions:
+      example:
+        delay: 0
+      properties:
+        delay:
+          description: Seconds to wait before running the command.
+          example: 0
+          type: integer
+      required:
+      - delay
+      type: object
+    OfflineCommandsResponse_meta:
+      example:
+        limited: false
+      properties:
+        limited:
+          description: True when more than 500 commands are waiting.
+          example: false
+          type: boolean
+      required:
+      - limited
+      type: object
+    OnlineCommand_conditions:
+      example:
+        slots: 0
+        delay: 0
+      properties:
+        delay:
+          description: Seconds to wait before running the command.
+          example: 0
+          type: integer
+        slots:
+          description: Free inventory slots the player needs before the command runs.
+          example: 0
+          type: integer
+      required:
+      - delay
+      - slots
+      type: object
+    OnlineCommandsResponse_player:
+      example:
+        meta:
+          key: ""
+        id: 365bfa21803249ee9b634fe890c9d127
+        username: TebexDev
+      properties:
+        id:
+          description: The player's platform ID (not the internal ID used in the path).
+          example: 365bfa21803249ee9b634fe890c9d127
+          type: string
+        username:
+          example: TebexDev
+          type: string
+        meta:
+          additionalProperties: true
+          description: Platform data about the player. Its keys depend on the game
+            type.
+          nullable: true
+          type: object
+      required:
+      - id
+      - meta
+      - username
+      type: object
+    ListingPackage_sale:
+      example:
+        active: true
+        discount: 2.5
+      properties:
+        active:
+          type: boolean
+        discount:
+          description: The total discount from active sales.
+          example: 2.5
+          type: number
+      required:
+      - active
+      - discount
+      type: object
+    Package_category:
+      example:
+        name: Ranks
+        id: 2678688
+      properties:
+        id:
+          example: 2678688
+          format: int64
+          nullable: true
+          type: integer
+        name:
+          example: Ranks
+          type: string
+      required:
+      - id
+      - name
+      type: object
+    Payment_gateway:
+      example:
+        name: PayPal
+        id: 1
+      properties:
+        id:
+          example: 1
+          format: int64
+          type: integer
+        name:
+          example: PayPal
+          type: string
+      required:
+      - id
+      - name
+      type: object
+    Payment_player:
+      example:
+        name: TebexDev
+        id: 1
+        uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        id:
+          description: "Tebex's internal player ID, or 0 when the payment has no player."
+          example: 1
+          format: int64
+          type: integer
+        name:
+          example: TebexDev
+          type: string
+        uuid:
+          description: The player's platform ID.
+          example: 365bfa21803249ee9b634fe890c9d127
+          nullable: true
+          type: string
+      required:
+      - id
+      - name
+      - uuid
+      type: object
+    Payment_packages_inner:
+      example:
+        quantity: 1
+        name: VIP
+        id: 6276316
+      properties:
+        quantity:
+          example: 1
+          type: integer
+        id:
+          example: 6276316
+          format: int64
+          type: integer
+        name:
+          example: VIP
+          type: string
+      required:
+      - id
+      - name
+      - quantity
+      type: object
+    Payment_notes_inner:
+      example:
+        note: Refunded in-game items.
+        created_at: 2025-01-27 12:00:00
+      properties:
+        created_at:
+          description: '`Y-m-d H:i:s` in UTC.'
+          example: 2025-01-27 12:00:00
+          type: string
+        note:
+          example: Refunded in-game items.
+          type: string
+      required:
+      - created_at
+      - note
+      type: object
+    PaymentField_usernameValidation:
+      description: Only on `username` variables.
+      example:
+        game_type_id: 0
+      properties:
+        game_type_id:
+          type: integer
+      type: object
+    CreatePaymentRequest_packages_inner:
+      example:
+        options:
+          key: ""
+        id: 6276316
+      properties:
+        id:
+          example: 6276316
+          format: int64
+          type: integer
+        options:
+          additionalProperties: true
+          description: |-
+            The package's options: `server`, `price`, `discord_id`, `quantity`, and any package variable
+            by its identifier. Unknown keys are ignored.
+          type: object
+      required:
+      - id
+      type: object
+    PlayerLookup_player:
+      example:
+        plugin_username_id: 1
+        meta: "{\"avatar\":\"https://example.com/avatar.png\"}"
+        id: "76561198000000000"
+        username: TebexDev
+      properties:
+        id:
+          description: The player's platform ID.
+          example: "76561198000000000"
+          type: string
+        username:
+          example: TebexDev
+          type: string
+        meta:
+          description: "Platform data about the player, as a JSON-encoded string."
+          example: "{\"avatar\":\"https://example.com/avatar.png\"}"
+          type: string
+        plugin_username_id:
+          description: Tebex's internal player ID.
+          example: 1
+          format: int64
+          type: integer
+      required:
+      - id
+      - meta
+      - plugin_username_id
+      - username
+      type: object
+    PlayerLookup_payments_inner:
+      example:
+        txn_id: tbx-26929122a56954-ab1d16
+        price: 10
+        currency: GBP
+        time: 1737979200
+        status: 1
+      properties:
+        txn_id:
+          example: tbx-26929122a56954-ab1d16
+          type: string
+        time:
+          description: Unix timestamp.
+          example: 1737979200
+          format: int64
+          type: integer
+        price:
+          example: 10
+          type: number
+        currency:
+          example: GBP
+          type: string
+        status:
+          description: The payment status ID (1 is Complete).
+          example: 1
+          type: integer
+      required:
+      - currency
+      - price
+      - status
+      - time
+      - txn_id
+      type: object
+    PlayerPackage_package:
+      example:
+        name: VIP
+        id: 6276316
+      properties:
+        id:
+          example: 6276316
+          format: int64
+          type: integer
+        name:
+          example: VIP
+          type: string
+      required:
+      - id
+      - name
+      type: object
+    Coupon_effective:
+      example:
+        categories:
+        - 6
+        - 6
+        type: cart
+        packages:
+        - 0
+        - 0
+      properties:
+        type:
+          enum:
+          - cart
+          - package
+          - category
+          example: cart
+          type: string
+        packages:
+          items:
+            format: int64
+            type: integer
+          type: array
+        categories:
+          items:
+            format: int64
+            type: integer
+          type: array
+      required:
+      - categories
+      - packages
+      - type
+      type: object
+    Coupon_discount:
+      example:
+        percentage: 10
+        type: percentage
+        value: 0
+      properties:
+        type:
+          enum:
+          - percentage
+          - value
+          example: percentage
+          type: string
+        percentage:
+          example: 10
+          type: number
+        value:
+          example: 0
+          type: number
+      required:
+      - percentage
+      - type
+      - value
+      type: object
+    Coupon_expire:
+      example:
+        date: 2025-01-27T12:00:00+00:00
+        redeem_unlimited: "true"
+        limit: 1
+        expire_never: "true"
+      properties:
+        redeem_unlimited:
+          description: '`"true"` or `"false"` (a string).'
+          enum:
+          - "true"
+          - "false"
+          type: string
+        expire_never:
+          description: '`"true"` or `"false"` (a string).'
+          enum:
+          - "true"
+          - "false"
+          type: string
+        limit:
+          description: How many times the coupon can be used.
+          example: 1
+          type: integer
+        date:
+          description: When the coupon expires (ISO 8601). Meaningless when `expire_never`
+            is `"true"`.
+          example: 2025-01-27T12:00:00+00:00
+          type: string
+      required:
+      - date
+      - expire_never
+      - limit
+      - redeem_unlimited
+      type: object
+    GiftCard_balance:
+      example:
+        currency: GBP
+        starting: "10.00"
+        remaining: "10.00"
+      properties:
+        starting:
+          example: "10.00"
+          type: string
+        remaining:
+          example: "10.00"
+          type: string
+        currency:
+          example: GBP
+          type: string
+      required:
+      - currency
+      - remaining
+      - starting
+      type: object
+    GiftCardsResponse_meta_pagination:
+      example:
+        per_page: 25
+        total: 30
+        count: 25
+        links: ""
+        total_pages: 2
+        current_page: 1
+      properties:
+        total:
+          example: 30
+          type: integer
+        count:
+          example: 25
+          type: integer
+        per_page:
+          example: 25
+          type: integer
+        current_page:
+          example: 1
+          type: integer
+        total_pages:
+          example: 2
+          type: integer
+        links:
+          description: "`previous` and `next` page URLs when there are any (an object);\
+            \ an empty array `[]` otherwise."
+      required:
+      - count
+      - current_page
+      - links
+      - per_page
+      - total
+      - total_pages
+      type: object
+    GiftCardsResponse_meta:
+      description: Only present when `paginated=true`.
+      example:
+        pagination:
+          per_page: 25
+          total: 30
+          count: 25
+          links: ""
+          total_pages: 2
+          current_page: 1
+      properties:
+        pagination:
+          $ref: '#/components/schemas/GiftCardsResponse_meta_pagination'
+      type: object
+    Ban_user:
+      description: Only present when the ban is for a player.
+      example:
+        ign: TebexDev
+        uuid: 365bfa21803249ee9b634fe890c9d127
+      properties:
+        ign:
+          example: TebexDev
+          type: string
+        uuid:
+          example: 365bfa21803249ee9b634fe890c9d127
+          type: string
+      required:
+      - ign
+      - uuid
+      type: object
+    Sale_effective:
+      example:
+        categories:
+        - 6
+        - 6
+        type: all
+        packages:
+        - 0
+        - 0
+      properties:
+        type:
+          enum:
+          - all
+          - package
+          - category
+          - variable_option
+          example: all
+          type: string
+        packages:
+          items:
+            format: int64
+            type: integer
+          type: array
+        categories:
+          items:
+            format: int64
+            type: integer
+          type: array
+      required:
+      - categories
+      - packages
+      - type
+      type: object
+    Sale_discount:
+      example:
+        percentage: 10
+        type: percentage
+        value: 0
+      properties:
+        type:
+          enum:
+          - percentage
+          - amount
+          - commands
+          example: percentage
+          type: string
+        percentage:
+          example: 10
+          type: number
+        value:
+          example: 0
+          type: number
+      required:
+      - percentage
+      - type
+      - value
+      type: object
+  securitySchemes:
+    TebexSecret:
+      description: The game server's secret key.
+      in: header
+      name: X-Tebex-Secret
+      type: apiKey
+
