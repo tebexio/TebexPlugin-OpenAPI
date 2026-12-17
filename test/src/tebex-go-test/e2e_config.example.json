@@ -1,0 +1,39 @@
+{
+  "secret": "<game server secret key>",
+  "baseUrl": "https://plugin.tebex.io",
+  "variables": {
+    "platform": "bukkit",
+    "packageId": "6276316",
+    "transactionId": "<a payment's transaction ID>",
+    "usernameId": "<a player's platform ID who has bought from the store>",
+    "communityGoalId": "<a community goal ID>",
+    "couponId": "<a coupon ID>",
+    "giftCardId": "<a gift card ID>",
+    "giftCardCode": "<that gift card's 16-digit code>"
+  },
+  "order": [
+    "ping",
+    "getLatestPluginVersion",
+    "getWebstoreInfo",
+    "getDuePlayers",
+    "getOfflineCommands",
+    "getListing",
+    "getPackages",
+    "getPackage",
+    "getPaymentFields",
+    "getPayments",
+    "getPaymentsPaged",
+    "getPayment",
+    "getPlayerPackages",
+    "getCoupons",
+    "getCoupon",
+    "getGiftCards",
+    "getGiftCard",
+    "lookupGiftCard",
+    "getBans",
+    "getSales",
+    "getCommunityGoals",
+    "getCommunityGoal",
+    "sendStartupAnalytics"
+  ]
+}
