@@ -1,0 +1,46 @@
+{
+  "name": "tebex_plugin_api",
+  "version": "1.0.0",
+  "description": "The Plugin API is used by game server plugins to deliver purchases (by running commands on the game server) and to manage a webstore from the game server.  A plugin implementing this API should, at minimum: 1. Call `GET /information` on startup to check the secret key and read the store and server details. 2. Poll `GET /queue` every `meta.next_check` seconds. 3. When `meta.execute_offline` is true, fetch `GET /queue/offline-commands` and run those commands. 4. For each player in `players` who is online, fetch `GET /queue/online-commands/{playerId}` and run those    commands (respecting `conditions.delay` and `conditions.slots`). 5. Report each command that ran with `DELETE /queue`. Commands that are not deleted are returned again.  ## Authentication Every endpoint except `/ping` and `/versions/{platform}` needs the game server's secret key in the `X-Tebex-Secret` header. The key is in the webstore's control panel under Game Servers. The legacy `X-Buycraft-Secret` header is also accepted. A missing, unknown or deleted-store key returns `403`.  ## Transport Requests must use HTTPS. A plain HTTP request is rejected with `400` (\"All requests to this API must be sent over HTTPS.\").  ## Errors Errors raised by the endpoints return `{\"error_code\": <status>, \"error_message\": \"<message>\"}`. Not-found errors raised by the framework use the same shape with a generic message (\"An error occurred while processing this request. Please try again.\").",
+  "license": "MIT",
+  "main": "dist/TebexPlugin/index.js",
+  "scripts": {
+    "build": "babel src -d dist",
+    "prepare": "npm run build",
+    "test": "mocha --require @babel/register --recursive"
+  },
+  "browser": {
+    "fs": false
+  },
+  "dependencies": {
+    "@babel/cli": "^7.0.0",
+    "superagent": "^5.3.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.0.0",
+    "@babel/plugin-proposal-class-properties": "^7.0.0",
+    "@babel/plugin-proposal-decorators": "^7.0.0",
+    "@babel/plugin-proposal-do-expressions": "^7.0.0",
+    "@babel/plugin-proposal-export-default-from": "^7.0.0",
+    "@babel/plugin-proposal-export-namespace-from": "^7.0.0",
+    "@babel/plugin-proposal-function-bind": "^7.0.0",
+    "@babel/plugin-proposal-function-sent": "^7.0.0",
+    "@babel/plugin-proposal-json-strings": "^7.0.0",
+    "@babel/plugin-proposal-logical-assignment-operators": "^7.0.0",
+    "@babel/plugin-proposal-nullish-coalescing-operator": "^7.0.0",
+    "@babel/plugin-proposal-numeric-separator": "^7.0.0",
+    "@babel/plugin-proposal-optional-chaining": "^7.0.0",
+    "@babel/plugin-proposal-pipeline-operator": "^7.0.0",
+    "@babel/plugin-proposal-throw-expressions": "^7.0.0",
+    "@babel/plugin-syntax-dynamic-import": "^7.0.0",
+    "@babel/plugin-syntax-import-meta": "^7.0.0",
+    "@babel/preset-env": "^7.0.0",
+    "@babel/register": "^7.0.0",
+    "expect.js": "^0.3.1",
+    "mocha": "^8.0.1",
+    "sinon": "^7.2.0"
+  },
+  "files": [
+    "dist"
+  ]
+}
